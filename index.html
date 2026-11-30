@@ -265,6 +265,12 @@
   .consider-badge-btn:hover{background:var(--panel);}
   .eng-body{border-top:1px solid var(--line-soft);padding:14px 18px;display:flex;flex-direction:column;gap:10px;border-radius:0 0 11px 11px;}
   .consider-role-compact{display:flex;flex-direction:column;gap:3px;flex:0 0 auto;}
+  /* 配置検討リストの優先順位 */
+  .consider-rank{flex:0 0 auto;}
+  .consider-rank select{font-size:12px;font-weight:800;padding:6px 4px;border-radius:8px;border:1px dashed var(--line);
+    background:var(--panel);color:var(--muted2);cursor:pointer;width:62px;text-align:center;}
+  .consider-rank.set select{border:1px solid var(--accent);background:var(--accent);color:#fff;}
+  .consider-rank.set select option{color:var(--ink);background:#fff;}
   .tiny-select{font-size:11px;font-weight:800;padding:2px 3px;border-radius:5px;border:1px solid var(--line);
     background:var(--green-soft);color:var(--ink);width:108px;height:21px;line-height:1;}
   .sched-badge-hover-wrap{position:relative;display:inline-flex;}
@@ -6191,15 +6197,72 @@ function App(){
   const [showConsiderList,setShowConsiderList]=useState(false);
   const isInConsiderList=(engcd)=> considerList.some((c)=>c.engcd===engcd);
   const toggleConsiderList=(r)=>{
+    const removing=considerList.some((c)=>c.engcd===r.engcd);
     setConsiderList((prev)=> prev.some((c)=>c.engcd===r.engcd)
       ? prev.filter((c)=>c.engcd!==r.engcd)
       : [...prev, r]);
+    // 検討リストから外した人の優先順位は消し、残りの人の順位を1から詰め直す
+    if(removing){
+      setConsiderRole((prev)=>{
+        if(!(prev[r.engcd] && prev[r.engcd].priority)) return prev;
+        const next={...prev};
+        const {priority, ...rest}=next[r.engcd]; next[r.engcd]=rest;
+        Object.keys(next).filter((k)=>next[k] && next[k].priority)
+          .sort((a,b)=>next[a].priority-next[b].priority)
+          .forEach((k,i)=>{ next[k]={...next[k], priority:i+1}; });
+        return next;
+      });
+    }
   };
   // 配置検討リストの各技術者について、どの区分・役割での配置を検討しているかを保持する（engcd→{kubun, role}）。
   const [considerRole,setConsiderRole]=useState({});
   const setConsiderRoleField=(engcd, field, value)=>{
     setConsiderRole((prev)=>({...prev, [engcd]:{...prev[engcd], [field]:value}}));
   };
+  // 優先順位（considerRole[engcd].priority＝1,2,3…。未設定は付けない）。検討リストと一緒に保存される。
+  // 順位を付けると、既に同じ順位の人がいる場合：自分にも順位があれば入れ替え、順位なしなら割り込み（以下を1つずつ下げる）。
+  // 付け直したあとは 1 から詰めて番号を振り直す。
+  const setConsiderPriority=(engcd, value)=>{
+    setConsiderRole((prev)=>{
+      const inList=new Set(considerList.map((c)=>c.engcd));
+      const cur={};
+      Object.keys(prev).forEach((k)=>{ const p=parseInt(prev[k] && prev[k].priority,10); if(inList.has(k) && p>0) cur[k]=p; });
+      const newP=parseInt(value,10);
+      const oldP=cur[engcd];
+      if(newP>0){
+        const holder=Object.keys(cur).find((k)=>k!==engcd && cur[k]===newP);
+        if(holder && oldP){
+          cur[holder]=oldP; // 既に順位のある人どうし → 入れ替え
+        } else if(holder){
+          // 順位なしの人を割り込ませる → その順位以下の人を1つずつ下げる
+          Object.keys(cur).forEach((k)=>{ if(k!==engcd && cur[k]>=newP) cur[k]+=1; });
+        }
+        cur[engcd]=newP;
+      } else {
+        delete cur[engcd];
+      }
+      // 1から詰めて振り直す
+      const ordered=Object.keys(cur).sort((a,b)=>cur[a]-cur[b]);
+      const next={};
+      Object.keys(prev).forEach((k)=>{ const {priority, ...rest}=prev[k]||{}; next[k]=rest; });
+      ordered.forEach((k,i)=>{ next[k]={...(next[k]||{}), priority:i+1}; });
+      return next;
+    });
+  };
+  const considerPriorityOf=(engcd)=>{ const p=parseInt(considerRole[engcd] && considerRole[engcd].priority,10); return p>0 ? p : null; };
+  // 画面・PDFの検討リストは、順位を付けた人を1位から順に上へ、順位なしの人はその下に追加した順で並べる
+  const sortedConsiderList=useMemo(()=>{
+    const idx={};
+    considerList.forEach((c,i)=>{ idx[c.engcd]=i; });
+    return [...considerList].sort((a,b)=>{
+      const pa=considerPriorityOf(a.engcd), pb=considerPriorityOf(b.engcd);
+      if(pa!==null && pb!==null) return pa-pb;
+      if(pa!==null) return -1;
+      if(pb!==null) return 1;
+      return idx[a.engcd]-idx[b.engcd];
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[considerList, considerRole]);
 
   /* ---- 配置検討リストの保存・共有 ---- */
   const [currentListTitle,setCurrentListTitle]=useState(""); // 今読み込んでいる（＝上書き先になる）リスト名
@@ -6217,6 +6280,7 @@ function App(){
   const [savingList,setSavingList]=useState(false);
   const [showLoadDialog,setShowLoadDialog]=useState(false);
   const [savedListsIndex,setSavedListsIndex]=useState(null); // null=未取得
+  const [savedListQuery,setSavedListQuery]=useState(""); // 保存済みリストの検索（案件番号・工番・工事名・タイトル）
   const [loadingLists,setLoadingLists]=useState(false);
   const [loadingListId,setLoadingListId]=useState(null);
 
@@ -6376,7 +6440,7 @@ function App(){
           filters:filterSnap||null, summaryLines:filtersToSummaryLines(filterSnap||{}),
           assignFrom:normDigits8(assignDateFrom)||"", assignTo:normDigits8(assignDateTo)||"",
           countVersion:3, pool, poolCount:pool.length, qualifiedCount, unconfirmedCount, availableCount, autoAvailableCount,
-          shortlist:considerList.map((c)=>c.engcd),
+          shortlist:sortedConsiderList.map((c)=>c.engcd), // 優先順位を付けた人は1位から順に並ぶ
           cond, condKey:bidCondKey(cond), reqPoolCount,
         });
         bidNote = bidKey ? "（入札の記録にも追加しました）" : "（工事の工番・案件番号が無いため、入札には紐付けずに記録しました）";
@@ -6393,7 +6457,15 @@ function App(){
     setTimeout(()=>setToast(""),4500);
   };
 
+  // 保存済みリストの検索：全角・半角、大文字・小文字、空白の違いを無視して、タイトルと工事タグ（案件番号・工番・工事名）を部分一致で探す。
+  // 空白で区切って複数の語を入れると、すべてを含むものだけに絞る。
+  const filteredSavedLists=useMemo(()=>{
+    const norm=(v)=>String(v||"").normalize("NFKC").toLowerCase().replace(/\s+/g,"");
+    const words=String(savedListQuery||"").normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean);
+    return (savedListsIndex||[]).filter((it)=> !words.length || words.every((w)=>(norm(it.title)+" "+norm(it.koban)).includes(w)));
+  },[savedListsIndex, savedListQuery]);
   const openLoadDialog=async()=>{
+    setSavedListQuery("");
     setShowLoadDialog(true);
     setLoadingLists(true);
     try{
@@ -7499,6 +7571,14 @@ function App(){
                   onKeyDown={(e)=>{ if(e.key==="Enter"||e.key===" ") setExpanded((ex)=>({...ex,[r.engcd]:!ex[r.engcd]})); }}>
                   <div className="left">
                     {inConsiderList &&
+                      <div className={"consider-rank"+(considerPriorityOf(r.engcd)?" set":"")} onClick={(e)=>e.stopPropagation()} title="優先順位（付けると上から1位の順に並びます）">
+                        <select value={considerPriorityOf(r.engcd)||""} onChange={(e)=>setConsiderPriority(r.engcd, e.target.value)}>
+                          <option value="">順位</option>
+                          {considerList.map((_,i)=>(<option key={i+1} value={i+1}>{i+1}位</option>))}
+                        </select>
+                      </div>
+                    }
+                    {inConsiderList &&
                       <div className="consider-role-compact" onClick={(e)=>e.stopPropagation()}>
                         <select className="tiny-select"
                           value={(considerRole[r.engcd]&&considerRole[r.engcd].kubun)||""}
@@ -8290,7 +8370,7 @@ function App(){
               {considerList.length===0 &&
                 <div className="empty">配置検討リストはまだ空です。候補カードの「検討リストに追加」から追加してください。</div>
               }
-              {considerList.map((r)=>renderCandidateRow(r, true))}
+              {sortedConsiderList.map((r)=>renderCandidateRow(r, true))}
             </React.Fragment>
           ) : (
             <React.Fragment>
@@ -8307,12 +8387,12 @@ function App(){
       <div className="print-only">
         <h2 style={{fontSize:16, marginBottom:4}}>配置検討リスト{currentListTitle ? "　「"+currentListTitle+"」" : ""}</h2>
         <p style={{fontSize:11, color:"#555", marginTop:0, marginBottom:14}}>{considerList.length}名　出力日：{new Date().toLocaleDateString("ja-JP")}</p>
-        {considerList.map((r)=>{
+        {sortedConsiderList.map((r)=>{
           const cr=considerRole[r.engcd]||{};
           return (
             <div key={r.engcd} className="print-list-item">
               <div className="print-list-hd">
-                <span className="print-list-name">{r.name}</span>
+                <span className="print-list-name">{considerPriorityOf(r.engcd) ? considerPriorityOf(r.engcd)+"位　" : ""}{r.name}</span>
                 <span className="print-list-meta">
                   {[r.age!==null && r.age!==undefined ? r.age+"歳" : null, r.dept, r.position].filter(Boolean).join(" ／ ")}
                 </span>
@@ -8447,13 +8527,22 @@ function App(){
               <h3>保存済みの配置検討リスト</h3>
               <button className="icon-btn" onClick={()=>setShowLoadDialog(false)}><Ic.X/></button>
             </div>
+            <input type="text" className="kw-input" style={{marginBottom:10}} autoFocus
+              placeholder="案件番号・工番・工事名で検索（例：H800182B0、沼島）"
+              value={savedListQuery} onChange={(e)=>setSavedListQuery(e.target.value)}/>
+            {savedListsIndex && savedListsIndex.length>0 &&
+              <p style={{fontSize:11.5, color:"var(--muted)", margin:"0 0 8px"}}>
+                {savedListQuery.trim() ? filteredSavedLists.length+"件 ／ 全"+savedListsIndex.length+"件" : "全"+savedListsIndex.length+"件"}
+              </p>}
             {loadingLists ? (
               <p style={{fontSize:12.5,color:"var(--muted)"}}>読み込み中…</p>
             ) : (savedListsIndex && savedListsIndex.length===0) ? (
               <div className="empty">保存済みのリストはまだありません。</div>
             ) : (
               <div style={{display:"flex", flexDirection:"column", gap:8, maxHeight:420, overflowY:"auto"}}>
-                {(savedListsIndex||[]).map((it)=>(
+                {savedListQuery.trim() && filteredSavedLists.length===0 &&
+                  <div className="empty">「{savedListQuery.trim()}」に一致するリストはありません。</div>}
+                {filteredSavedLists.map((it)=>(
                   <div key={it.id} className="saved-list-item">
                     <button type="button" className="saved-list-open" onClick={()=>doLoadConsiderList(it.id)} disabled={loadingListId!==null || deletingListId!==null}>
                       <span className="saved-list-title">{it.title}</span>
