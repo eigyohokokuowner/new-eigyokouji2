@@ -912,6 +912,7 @@ const S2={sub:"now", rosters:[], loaded:false, imp:null, msg:"", busy:false,
   cand:{byPeriod:{}, period:null, draft:null, filterCls:"その他", onlyCivil:true, q:"", info:"", migrated:false}, // 1級候補の個人指定（期ごと）
   niji:{periods:{}, draft:null, onlyHo:true, onlySel:false, q:"", paste:"", pasteMsg:""},
   retWin:5, // 在籍率・離職率を集計する期間：直近◯期分（0＝全期間）。表とシミュレーションの「実績」で共通
+  cat:{years:15, roles:{"監理技術者":true,"主任技術者":true,"担当技術者":true}, need1:true, exclKbn:true, retire:65, catF:"", sort:"cls", open:null}, // カテゴリー別実績保有者数一覧
   expCfg:{roles:{"監理":true,"主任":true,"担当":true}, pointMin:65, years:15, incUnconf:false}, expInfo:"", // 使える実績の条件（meta/shikakuExpSettings）
   countMode:"all", // 1級技術者の数え方："all"＝資格保有の数（純粋） ／ "real"＝実働の数（1級候補の判定で含めない人を除く）             // 二次受検資格者の登録（受検する期ごと）
   now:{period:null, cls:{"イロハ":true,"その他":true,"事務":false,"":false}, band:5, exp:5}}; // 1級候補とする分類の初期値：イロハ＋その他
@@ -1045,8 +1046,8 @@ const clsCounts=(rows)=>{ const c={}; rows.forEach((r)=>{ c[r.cls||""]=(c[r.cls|
 /* ---- 画面 ---- */
 function renderStruct(){
   CLSFILL_CACHE=null;
-  const subs=[["now","現状"],["trend","推移・再雇用"],["sim","シミュレーション"],["target","対象者リスト"],["data","データ管理"]];
-  const ready=new Set(["now","trend","sim","target","data"]);
+  const subs=[["now","現状"],["trend","推移・再雇用"],["sim","シミュレーション"],["target","対象者リスト"],["data","データ管理"],["cat","カテゴリー別実績保有者数一覧"]];
+  const ready=new Set(["now","trend","sim","target","data","cat"]);
   let h=`<div class="subnav">`+subs.map(([k,l])=>
     ready.has(k) ? `<button class="${S2.sub===k?"on":""}" data-sub="${k}">${l}</button>`
                  : `<button disabled title="準備中">${l}<span class="soon">準備中</span></button>`).join("")+
@@ -1060,6 +1061,7 @@ function renderStruct(){
   else if(S2.sub==="trend") h+=renderTrend();
   else if(S2.sub==="sim") h+=renderSim();
   else if(S2.sub==="target") h+=renderTargets();
+  else if(S2.sub==="cat") h+=renderCatHolders();
   else h+=renderImportCard()+renderRosterListCard()+renderUnmatchedCard()+renderCandCard()+renderExpCfgCard()+renderDiffCard();
   // 再描画しても、一覧の中のスクロール位置が戻らないようにする
   const keep={}; structEl.querySelectorAll("[data-keep-scroll][id]").forEach((el)=>{ keep[el.id]=el.scrollTop; });
@@ -1402,6 +1404,175 @@ structEl.addEventListener("click", async (e)=>{
   renderStruct();
 });
 
+/* =====================================================================
+   カテゴリー別実績保有者数一覧
+   工事実績システムの「配置候補技術者の検索」と同じ判定で、ゲートカテゴリ×種類×構造ごとに実績保有者を数える。
+   ・年度：直近◯年度（工期の終わりが、今年度から数えて◯年度前の4月以降）
+   ・実績時の役割：監理技術者・主任技術者・担当技術者のいずれか（選べる）
+   ・据付期間内の従事が100%
+   ・土木施工管理技士（1級）を持っている（今の資格）
+   ・区分が「修理・修繕」「更新」の種別は除く（その工事の種別がすべて除く区分なら、その工事は数えない）
+   ・在職者のみ（退職者は含めない）
+   推移は「新しい実績が付かない」とした場合：実績が年度の範囲から外れる、または◯歳になると数えない。
+   ===================================================================== */
+let CAT_IDX=null;
+const GATE_EXCL=new Set(["ゴム引布製起伏堰","ウオッチマンゲート","壁付円形多段ゲート","多孔式（斜樋）ゲート","ラジアルゲート","ラジアルゲート（高圧）","ローラゲート（ガーター）","ローラゲート（シェル式）",
+  "ローラゲート（高圧）","ライジングセクターゲート","スライドゲート","起伏ゲート","スイング式ゲート","門柱レスゲート","フラップゲート","横引き式ゲート","角落としゲート","フローティングゲート","魚道ゲート",
+  "ジェットフローゲート","高圧スライドバルブ","スルースバルブ","水圧鉄管・放流管・内張管","除塵設備","修繕（水門）","開閉装置","操作制御設備","ポンプゲート","バタフライバルブ","ダム付属設備","鋼製付属設備","電気設備","通船ゲート"]);
+// 工事実績システムの parseGateHierarchy と同じ分け方（分類の対象外は null）
+function parseGateHier(name){
+  const n=String(name||"").trim(); if(!n || GATE_EXCL.has(n)) return null;
+  const m=n.match(/^(ダム|河川)[（(](.+)[）)]$/);
+  if(m){ const parts=m[2].split("・"); return {category:m[1], type:(parts[0]||"").trim(), structure:parts.slice(1).join("・").trim()}; }
+  return {category:"その他", type:n, structure:""};
+}
+const CAT_ORDER=["ダム","河川","その他"];
+const fyOf=(ymd)=>{ const s=d8(ymd); if(!s) return null; const y=+s.slice(0,4), m=+s.slice(4,6); return m>=4?y:y-1; };
+const curFY=()=>{ const d=new Date(); return d.getMonth()+1>=4 ? d.getFullYear() : d.getFullYear()-1; };
+// 工事実績の技術者の行ごと：役割名・据付期間内の従事割合・工期の終わり・種別（区分名と分類）
+function catIndex(){
+  if(CAT_IDX && CAT_IDX.ver===EXP.ver) return CAT_IDX.rows;
+  const rows=[];
+  EXP.eng.forEach((r)=>{
+    const engcd=String(r.ENGCD||"").trim(), cn=String(r.CONSTNO||"").trim(); if(!engcd||!cn) return;
+    const proj=EXP.proj[cn]; if(!proj) return;
+    const periods=[["KOKF01","KOKT01"],["KOKF02","KOKT02"],["KOKF03","KOKT03"]].map(([f,t])=>({from:r[f], to:r[t]})).filter((p)=>p.from);
+    const kinds=(EXP.kinds[cn]||[]).map((k)=>({kbn:expLit("SESU",k.KBN), name:expLit("SHRU",k.KIND), h:parseGateHier(expLit("SHRU",k.KIND))}));
+    rows.push({engcd, cn, title:((proj.NAM1||"")+" "+(proj.NAM2||"")).trim(), roleName:expLit("TRGT",r.POSICD), kokt:d8(proj.KOKT), fy:fyOf(proj.KOKT),
+      inst:coverPct(periods, proj.SSDAY, proj.KOJDAY||proj.KOKT), kinds});
+  });
+  CAT_IDX={ver:EXP.ver, rows}; return rows;
+}
+const CAT_ROLES=["監理技術者","主任技術者","担当技術者"];
+const CAT_EXCL_KBN=["修理・修繕","更新"];
+function catCompute(){
+  const c=S2.cat, fy0=curFY(), N=c.years;
+  const emp=new Map(EMPLOYEES.filter((e)=>e.STATUS!=="retired").map((e)=>[String(e.ENGCD),e]));
+  const has1=(engcd)=> (HELD_BY_ENGCD[engcd]||[]).some((l)=>qualCol("doboku1").match(N_(l.name)));
+  // 分類 → 技術者 → 最新の実績（年度が一番新しいもの）
+  const combos=new Map();
+  catIndex().forEach((r)=>{
+    if(!emp.has(r.engcd)) return;
+    if(!c.roles[r.roleName]) return;
+    if(r.inst===null || r.inst<100) return;
+    const ks= c.exclKbn ? r.kinds.filter((k)=>!CAT_EXCL_KBN.includes(k.kbn)) : r.kinds;
+    if(c.exclKbn && !ks.length) return;
+    const keys=new Set(); ks.forEach((k)=>{ if(k.h) keys.add(k.h.category+"|"+k.h.type+"|"+k.h.structure); });
+    keys.forEach((key)=>{
+      if(!combos.has(key)){ const [category,type,structure]=key.split("|"); combos.set(key,{key,category,type,structure,by:new Map()}); }
+      const by=combos.get(key).by, old=by.get(r.engcd);
+      if(!old || (r.fy??-1)>(old.fy??-1)) by.set(r.engcd, r);
+    });
+  });
+  const years=[]; for(let y=fy0;y<=fy0+15;y++) years.push(y);
+  const ageAt=(engcd,y)=> yearsBetween(d8((INFO_BY_ENGCD[engcd]||{}).BDAY), `${y}0401`);
+  const ok=(r,y)=>{ if(N>0 && (r.fy===null || r.fy<y-(N-1))) return false; const a=ageAt(r.engcd,y); if(c.retire>0 && a!==null && a>=c.retire) return false; return true; };
+  const list=[...combos.values()].map((g)=>{
+    const all=[...g.by.values()];
+    const k1=all.filter((r)=>has1(r.engcd)), no1=all.filter((r)=>!has1(r.engcd));
+    const pick= c.need1 ? k1 : all;
+    const series=years.map((y)=>pick.filter((r)=>ok(r,y)).length);
+    const now=pick.filter((r)=>ok(r,fy0)).map((r)=>{ const e=emp.get(r.engcd), a=ageAt(r.engcd,fy0);
+      // いつまで数えるか：実績が年度の範囲から外れる年度と、◯歳になる年度の早い方
+      const expFy= N>0 && r.fy!==null ? r.fy+N-1 : null;
+      let ageFy=null; if(c.retire>0 && a!==null){ for(const y of years){ const aa=ageAt(r.engcd,y); if(aa!==null&&aa>=c.retire){ ageFy=y-1; break; } } }
+      const until= expFy!==null && ageFy!==null ? Math.min(expFy,ageFy) : (expFy ?? ageFy);
+      return {...r, name:e?e.ID_NAME||"":"", dept:e?[e.DEPT,e.POSITION].filter(Boolean).join(" "):"", age:a, expFy, ageFy, until, why: until===null?"":(until===expFy?"実績の年度":"年齢")}; })
+      .sort((a,b)=>(a.until??9999)-(b.until??9999));
+    const zi=series.findIndex((v)=>v===0);
+    const no1now=no1.filter((r)=>ok(r,fy0)).length;
+    return {...g, series, now, n:series[0], zeroFy: zi<0?null:years[zi], no1now};
+  });
+  return {list, years, fy0};
+}
+const N_=(s)=> N(s);
+function renderCatHolders(){
+  const c=S2.cat;
+  let h=`<div class="card"><h2>カテゴリー別実績保有者数一覧</h2>
+    <p class="desc">工事実績システムの「配置候補技術者の検索」と同じ判定で、ゲートカテゴリ×ゲート種類×ゲート構造ごとに、条件を満たす在職者の人数を出しています。
+    右側の推移は、<b>新しい実績が付かない</b>とした場合に、実績が年度の範囲から外れる人と、指定の年齢になる人を除いていった人数です。行を押すと該当者が出ます。</p>`;
+  if(!EXP.eng.length) return h+`<p class="muted">工事実績データ（工事実績・技術者情報・種別情報）が読み込めないため、表示できません。</p></div>`;
+  const fy0=curFY();
+  h+=`<div class="now-filters" style="margin:6px 0 0">
+    <div class="grp"><b>年度</b><select data-cat="years">${[[5,"直近5年度"],[10,"直近10年度"],[15,"直近15年度"],[0,"指定なし（すべて）"]].map(([v,l])=>`<option value="${v}"${c.years===v?" selected":""}>${l}</option>`).join("")}</select>
+      <span class="muted">${c.years>0?`（${fy0-c.years+1}年度4月以降に工期が終わる実績）`:""}</span></div>
+    <div class="grp"><b>実績時の役割</b>${CAT_ROLES.map((r)=>`<label><input type="checkbox" data-cat-role="${r}"${c.roles[r]?" checked":""}> ${r}</label>`).join("")}</div>
+    <div class="grp"><label><input type="checkbox" data-cat-chk="need1"${c.need1?" checked":""}> 土木施工管理技士（1級）あり</label>
+      <label><input type="checkbox" data-cat-chk="exclKbn"${c.exclKbn?" checked":""}> 修理・修繕、更新を除く</label></div>
+    <div class="grp"><b>何歳まで数えるか</b><select data-cat="retire">${[[60,"60歳になるまで"],[65,"65歳になるまで"],[70,"70歳になるまで"],[0,"年齢で除かない"]].map(([v,l])=>`<option value="${v}"${c.retire===v?" selected":""}>${l}</option>`).join("")}</select></div>
+    <div class="grp"><b>カテゴリ</b><select data-cat="catF"><option value="">すべて</option>${CAT_ORDER.map((x)=>`<option${c.catF===x?" selected":""}>${x}</option>`).join("")}</select></div>
+    <div class="grp"><b>並び順</b><select data-cat="sort"><option value="cls"${c.sort==="cls"?" selected":""}>分類の順</option><option value="zero"${c.sort==="zero"?" selected":""}>0人になるのが早い順</option><option value="few"${c.sort==="few"?" selected":""}>今の人数が少ない順</option></select></div>
+    <span class="spacer"></span><button class="btn primary" id="catXlsx">Excelで出力</button></div>
+    <p class="desc" style="margin-top:6px">据付期間内の従事100%（据付開始日〜完工日、未入力なら工期末を、従事期間がすべて覆っている）の実績だけを数えます。在職者のみ。資格は今持っているかで判定します。</p>`;
+  const {list, years}=catCompute();
+  let L=list.filter((g)=>!c.catF || g.category===c.catF);
+  const clsCmp=(a,b)=> CAT_ORDER.indexOf(a.category)-CAT_ORDER.indexOf(b.category) || a.type.localeCompare(b.type,"ja") || a.structure.localeCompare(b.structure,"ja");
+  if(c.sort==="zero") L.sort((a,b)=>(a.zeroFy??9999)-(b.zeroFy??9999) || a.n-b.n || clsCmp(a,b));
+  else if(c.sort==="few") L.sort((a,b)=>a.n-b.n || (a.zeroFy??9999)-(b.zeroFy??9999) || clsCmp(a,b));
+  else L.sort(clsCmp);
+  // まとめ
+  const cnt=(f)=>L.filter(f).length;
+  h+=`<div class="tiles" style="margin-top:10px">
+    <div class="tile"><div class="k">分類の数</div><div class="v">${L.length}<small>件</small></div><div class="s">条件に合う実績が1件以上ある分類</div></div>
+    <div class="tile"><div class="k">今すでに0人</div><div class="v">${cnt((g)=>g.n===0)}<small>件</small></div><div class="s">実績はあるが、条件（1級・年齢など）を満たす在職者がいない</div></div>
+    <div class="tile"><div class="k">5年以内に0人になる</div><div class="v">${cnt((g)=>g.n>0&&g.zeroFy!==null&&g.zeroFy<=fy0+5)}<small>件</small></div><div class="s">${fy0+5}年度までに0人</div></div>
+    <div class="tile"><div class="k">10年以内に0人になる</div><div class="v">${cnt((g)=>g.n>0&&g.zeroFy!==null&&g.zeroFy>fy0+5&&g.zeroFy<=fy0+10)}<small>件</small></div><div class="s">${fy0+6}〜${fy0+10}年度に0人</div></div>
+    <div class="tile"><div class="k">保有者が1人だけ</div><div class="v">${cnt((g)=>g.n===1)}<small>件</small></div><div class="s">その人が抜けると0人</div></div></div>`;
+  // 表
+  const AG=[["〜39",(a)=>a<40],["40代",(a)=>a>=40&&a<50],["50代",(a)=>a>=50&&a<60],["60〜64",(a)=>a>=60&&a<65],["65〜",(a)=>a>=65]];
+  const mx=Math.max(1,...L.map((g)=>Math.max(...g.series)));
+  const cell=(v)=>{ if(v===0) return `<td class="c" style="background:#fbe3e0;color:#b3261e;font-weight:700">0</td>`;
+    const a=Math.min(1,v/mx); return `<td class="c" style="background:rgba(42,120,214,${(0.10+0.75*a).toFixed(2)});color:${a>0.55?"#fff":"#1f2330"}">${v}</td>`; };
+  h+=`<div style="overflow-x:auto;margin-top:10px"><table class="grid-tbl" style="font-size:12px"><tr><th rowspan="2">カテゴリ</th><th rowspan="2">種類</th><th rowspan="2">構造</th><th rowspan="2">今の人数</th><th colspan="${AG.length}">年齢構成（今）</th><th rowspan="2">平均年齢</th><th rowspan="2">0人になる年度</th><th rowspan="2" title="同じ条件で1級だけを持っていない在職者">1級なしの保有者<br>（参考）</th><th colspan="${years.length}">年度ごとの人数（新しい実績が付かない場合）</th></tr>
+    <tr>${AG.map((x)=>`<th>${x[0]}</th>`).join("")}${years.map((y)=>`<th class="c">${String(y).slice(2)}</th>`).join("")}</tr>`;
+  if(!L.length) h+=`<tr><td colspan="${9+AG.length+years.length}" class="muted">条件に合う実績がありません。</td></tr>`;
+  L.forEach((g)=>{
+    const ages=g.now.filter((p)=>p.age!==null).map((p)=>p.age), open=c.open===g.key;
+    h+=`<tr data-cat-open="${esc(g.key)}" style="cursor:pointer${open?";background:#eef4ff":""}"><td>${esc(g.category)}</td><td>${esc(g.type)}</td><td>${esc(g.structure||"–")}</td>
+      <td class="n"><b>${g.n}</b></td>${AG.map(([,f])=>`<td class="n">${g.now.filter((p)=>p.age!==null&&f(p.age)).length||""}</td>`).join("")}
+      <td class="n">${ages.length?(ages.reduce((x,a)=>x+a,0)/ages.length).toFixed(1):"–"}</td>
+      <td class="n">${g.n===0?'<b style="color:#b3261e">今 0人</b>':g.zeroFy===null?`<span class="muted">${years[years.length-1]}年度より先</span>`:`<b${g.zeroFy<=fy0+5?' style="color:#b3261e"':""}>${g.zeroFy}年度</b><span class="muted">（${g.zeroFy-fy0}年後）</span>`}</td>
+      <td class="n">${g.no1now||""}</td>${g.series.map(cell).join("")}</tr>`;
+    if(open){
+      h+=`<tr><td colspan="${9+AG.length+years.length}" style="background:#f7f9fc;padding:8px 10px">`+
+        (g.now.length ? `<table class="grid-tbl" style="font-size:12px"><tr><th>氏名</th><th>年齢</th><th>所属</th><th>最新の実績</th><th>役割</th><th>工期の終わり</th><th>数える最後の年度</th><th>理由</th></tr>`+
+          g.now.map((p)=>`<tr><td>${esc(p.name)}</td><td class="n">${p.age??"–"}</td><td>${esc(p.dept)}</td><td>${esc(p.cn)} ${esc(p.title)}</td><td>${esc(p.roleName)}</td><td>${fmtYmdSlash(p.kokt)}（${p.fy}年度）</td>
+            <td class="n">${p.until===null?"–":p.until+"年度"}</td><td>${esc(p.why)}</td></tr>`).join("")+`</table>
+          <p class="desc" style="margin:6px 0 0">「数える最後の年度」は、最新の実績が年度の範囲（直近${c.years||"–"}年度）から外れる前の年度と、${c.retire||"–"}歳になる前の年度のうち早い方です。新しい実績を積めば延びます。</p>`
+         : `<p class="muted">今、条件を満たす在職者はいません。${g.no1now?`1級だけを持っていない人が${g.no1now}人います。`:""}</p>`)+`</td></tr>`;
+    }
+  });
+  h+=`</table></div>
+    <p class="desc" style="margin-top:6px">年度ごとの人数：その年度の4月1日時点の年齢と、その年度から数えた「直近◯年度」の範囲で判定しています。赤い0は、その分類の条件を満たす人がいなくなる年度です。
+    1つの工事に複数の種別がある場合は、それぞれの分類で数えます（同じ人は分類ごとに1人）。</p></div>`;
+  S2.catLast=L; S2.catYears=years;
+  return h;
+}
+structEl.addEventListener("change",(e)=>{
+  const t=e.target;
+  if(t.dataset.cat){ const k=t.dataset.cat; S2.cat[k]= (k==="catF"||k==="sort") ? t.value : parseInt(t.value,10); renderStruct(); }
+  else if(t.dataset.catRole){ S2.cat.roles[t.dataset.catRole]=t.checked; renderStruct(); }
+  else if(t.dataset.catChk){ S2.cat[t.dataset.catChk]=t.checked; renderStruct(); }
+});
+structEl.addEventListener("click",(e)=>{
+  if(e.target.id==="catXlsx"){
+    const L=S2.catLast||[], years=S2.catYears||[], c=S2.cat;
+    const cond=`年度：${c.years?`直近${c.years}年度`:"指定なし"}／役割：${CAT_ROLES.filter((r)=>c.roles[r]).join("・")}／据付期間内100%／${c.need1?"1級あり／":""}${c.exclKbn?"修理・修繕、更新を除く／":""}${c.retire?c.retire+"歳になるまで":"年齢で除かない"}`;
+    const head=["カテゴリ","種類","構造","今の人数","平均年齢","0人になる年度","1級なしの保有者（参考）",...years.map((y)=>y+"年度")];
+    const aoa=[["カテゴリー別実績保有者数一覧"],[cond],[],head,...L.map((g)=>{ const ages=g.now.filter((p)=>p.age!==null).map((p)=>p.age);
+      return [g.category,g.type,g.structure,g.n, ages.length?+(ages.reduce((x,a)=>x+a,0)/ages.length).toFixed(1):"", g.n===0?"今 0人":g.zeroFy===null?"":g.zeroFy, g.no1now, ...g.series]; })];
+    const det=[["カテゴリ","種類","構造","氏名","年齢","所属","最新の実績（工番）","工事名","役割","工期の終わり","数える最後の年度","理由"]];
+    L.forEach((g)=>g.now.forEach((p)=>det.push([g.category,g.type,g.structure,p.name,p.age??"",p.dept,p.cn,p.title,p.roleName,fmtYmdSlash(p.kokt),p.until??"",p.why])));
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), "分類別の人数");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), "該当者");
+    XLSX.writeFile(wb, `カテゴリー別実績保有者数_${curFY()}年度.xlsx`);
+    return;
+  }
+  const row=e.target.closest("[data-cat-open]"); if(!row) return;
+  S2.cat.open= S2.cat.open===row.dataset.catOpen ? null : row.dataset.catOpen; renderStruct();
+});
+
 /* ---- 現状：1級技術者の使える実績 ---- */
 function renderExpNowCard(roster, ppl){
   let h=`<div class="card"><h2>1級技術者の使える実績（${roster.period}期末時点）</h2>`;
@@ -1649,19 +1820,19 @@ function needByPeriod(opt, periods){
    ===================================================================== */
 const EXP_DOC="shikakuExpSettings";
 const EXP_ROLES=[["監理","監理技術者"],["主任","主任技術者（管理技術者を含む）"],["担当","担当技術者"]];
-let EXP={proj:{}, kinds:{}, eng:[], lit:{TRGT:{},SESU:{}}, ver:0}, EXP_IDX=null, NAME_IDX=null, DUTY_CACHE=null;
+let EXP={proj:{}, kinds:{}, eng:[], lit:{TRGT:{},SESU:{},SHRU:{}}, ver:0}, EXP_IDX=null, NAME_IDX=null, DUTY_CACHE=null;
 function normExpCfg(c){
   const d={roles:{"監理":true,"主任":true,"担当":true}, pointMin:65, years:15, incUnconf:false};
   if(!c) return d;
   return {roles:{...d.roles, ...(c.roles||{})}, pointMin: isFinite(+c.pointMin)?+c.pointMin:d.pointMin, years: isFinite(+c.years)?+c.years:d.years, incUnconf:!!c.incUnconf};
 }
 function setExpData(data){
-  const proj={}, kinds={}, lit={TRGT:{},SESU:{}};
+  const proj={}, kinds={}, lit={TRGT:{},SESU:{},SHRU:{}};
   (data.constrslt||[]).forEach((r)=>{ const k=String(r.CONSTNO||"").trim(); if(k) proj[k]=r; });
   (data.kind||[]).forEach((r)=>{ const k=String(r.CONSTNO||"").trim(); if(k) (kinds[k] ||= []).push(r); });
   (data.literals||[]).forEach((l)=>{ if(lit[l.CDTYP]) lit[l.CDTYP][normCode(l.LTLCD)]=l.LTLNM||""; });
   EXP={proj, kinds, eng:data.eng||[], lit, ver:EXP.ver+1};
-  EXP_IDX=null; NAME_IDX=null; DUTY_CACHE=null;
+  EXP_IDX=null; NAME_IDX=null; DUTY_CACHE=null; CAT_IDX=null;
 }
 const expLit=(t,c)=> (c===undefined||c===null||c==="") ? "" : (EXP.lit[t][normCode(c)]||"");
 const expRoleOf=(name)=>{ const s=String(name||""); if(s.includes("監理")) return "監理"; if(s.includes("主任")||s.includes("管理技術者")) return "主任"; if(s.includes("担当")) return "担当"; return ""; };
