@@ -412,6 +412,10 @@
     background:var(--panel-sunk);border:1px solid var(--line);color:var(--cyan);border-radius:6px;
     padding:6px 8px;cursor:pointer;width:fit-content;}
   .m-lic-toggle:hover{border-color:var(--cyan);}
+  /* 実績の種類（コリンズ／テクリス）の印 */
+  .src-badge{display:inline-block;margin-left:8px;font-family:var(--sans, inherit);font-size:10.5px;font-weight:700;padding:1px 7px;
+    border-radius:999px;background:var(--panel-raised);color:var(--muted);border:1px solid var(--line-soft);vertical-align:middle;white-space:nowrap;}
+  .src-badge.tecris{background:var(--amber-soft);color:var(--amber);border-color:transparent;}
   /* 入札の記録 */
   .bid-row{grid-template-columns:96px 120px minmax(0,1fr) 210px 56px 150px !important;}
   .bid-row.open{background:var(--accent-soft);}
@@ -1000,7 +1004,8 @@ const MANUAL_KEYS = {
   employee:["OFFICE_TECH","RETIRE_DATE","HR_DATE","CONST_KBN","WORKPLACE","EMP_TYPE","OLD_NAME","NEW_NAME","NAME_CHANGE_TYPE","NAME_CHANGE","REG_CPDS","REG_CPD_NORIN","REG_CORINS","EMP_NO","EMP_NO_HISTORY"],
 };
 const ALWAYS_KEEP_KEYS = {
-  constrslt:["SSDAY","KOJDAY","CORINS_URL","SCHEDULE_URL","SCHEDULE_NA","SCHED_CHECKED","RATING_PDF_URL","AWARD_PDF_URL"],
+  // DATA_SRC：実績の種類（""またはなし＝コリンズ（工事実績）／"テクリス"＝テクリス（業務実績））。XML取込みで付ける印なので、CSVの再取り込みで消さない。
+  constrslt:["SSDAY","KOJDAY","CORINS_URL","SCHEDULE_URL","SCHEDULE_NA","SCHED_CHECKED","RATING_PDF_URL","AWARD_PDF_URL","DATA_SRC"],
 };
 function mergeRecords(existing, incoming, keyFn, fallbackKeys, alwaysKeys){
   const incomingKeys = new Set(incoming.map(keyFn));
@@ -2250,10 +2255,105 @@ function findEigyoCodeByName(name){
 // 発注者（KYA1）／担当事務所（KYA2）に分割する
 function splitOrderer(bunruimei){
   const parts=(bunruimei||"").split(/　　+/).map((s)=>s.trim()).filter(Boolean);
-  if(parts.length>=3) return {kya1: parts.slice(1,-1).join(""), kya2: parts[parts.length-1]};
+  // 「（土木建築事務所）」のような括弧だけの分類区分は発注者名に含めない（例：山口県（土木建築事務所）→ 山口県）
+  if(parts.length>=3){
+    const mid=parts.slice(1,-1).filter((p)=>!/^[（(].*[）)]$/.test(p));
+    return {kya1: (mid.length ? mid : parts.slice(1,-1)).join(""), kya2: parts[parts.length-1]};
+  }
   if(parts.length===2) return {kya1: parts[0], kya2: parts[1]};
   if(parts.length===1) return {kya1: parts[0], kya2: ""};
   return {kya1:"", kya2:""};
+}
+
+// 実績の種類（工事実績データの DATA_SRC）。項目が無い・空欄の既存データはすべてコリンズ（工事実績）として扱う。
+//   コリンズ（工事実績）＝ DATA_SRC が "" または無し（XML取込み時は "コリンズ" を入れる）
+//   テクリス（業務実績）＝ DATA_SRC が "テクリス"
+const DATA_SRC_TECRIS="テクリス";
+function isTecrisRecord(r){ return !!r && String(r.DATA_SRC||"").trim()===DATA_SRC_TECRIS; }
+function dataSrcLabel(r){ return isTecrisRecord(r) ? "テクリス（業務実績）" : "コリンズ（工事実績）"; }
+
+// XMLのルート要素を見て、コリンズ（<コリンズ>）とテクリス（<テクリス>）のどちらの取込みかを振り分ける
+function parseJissekiXml(xmlString, literalMap, employeeMap){
+  let doc;
+  try{
+    doc=new DOMParser().parseFromString(xmlString, "application/xml");
+  }catch(e){
+    return {error:"XMLとして読み取れませんでした"};
+  }
+  if(doc.getElementsByTagName("parsererror").length){
+    return {error:"XMLの形式が正しくありません（貼り付けた内容を確認してください）"};
+  }
+  const root=doc.documentElement;
+  if(root && root.tagName==="テクリス") return parseTecrisXml(xmlString, literalMap, employeeMap);
+  return parseCorinsXml(xmlString, literalMap, employeeMap);
+}
+
+// テクリス（業務実績）のXMLを、工事実績データと同じ形（header・engRows・kindRows）に読み替える。
+// 種別（ゲート情報）はテクリスに無いので常に0件。DATA_SRC に "テクリス" の印を付ける。
+function parseTecrisXml(xmlString, literalMap, employeeMap){
+  let doc;
+  try{ doc=new DOMParser().parseFromString(xmlString, "application/xml"); }
+  catch(e){ return {error:"XMLとして読み取れませんでした"}; }
+  if(doc.getElementsByTagName("parsererror").length){
+    return {error:"XMLの形式が正しくありません（貼り付けた内容を確認してください）"};
+  }
+  const root=doc.documentElement;
+  if(!root || root.tagName!=="テクリス"){
+    return {error:"テクリス形式のXMLではないようです（ルート要素が<テクリス>ではありません）"};
+  }
+  const {kya1, kya2}=splitOrderer(xmlFindText(root,"発注機関情報","発注機関分類名"));
+  // テクリスの登録種別：契約登録／変更登録／完了登録 → 受注／変更／竣工
+  const tkindText=xmlFindText(root,"登録種別","登録種別");
+  const tkind = tkindText.includes("完了") ? findCodeByName(literalMap,"TSBT","竣工")
+              : tkindText.includes("変更") ? findCodeByName(literalMap,"TSBT","変更")
+              : tkindText.includes("契約") ? findCodeByName(literalMap,"TSBT","受注") : "";
+  const kyknIncl=parseFloat(xmlFindText(root,"請負金額"));
+  const jutyu=xmlFindText(root,"受注形態","受注形態"); // 例：単独業務
+  const header={
+    DATA_SRC: DATA_SRC_TECRIS,
+    TNO: xmlFindText(root,"登録番号"),
+    TKIND: tkind,
+    CHGCNT: tkindText.includes("変更") ? xmlFindText(root,"登録種別","変更回数").replace(/[^\d０-９]/g,"") : "",
+    NAM1: xmlFindText(root,"件名"),
+    NAM2: "",
+    KYKN: isNaN(kyknIncl) ? "" : String(Math.round(kyknIncl/1.1)), // テクリスの請負金額も税込のため税抜きに変換
+    KOKF: xmlFindText(root,"履行期間","開始年月日"),
+    KOKT: xmlFindText(root,"履行期間","完了年月日"),
+    KYA1: kya1,
+    KYA2: kya2,
+    SEAD: xmlFindText(root,"業務対象地域","起点","業務対象地域名称"),
+    KTYP: findCodeByName(literalMap,"KYKT", xmlFindText(root,"契約方式","契約方式")),
+    JTYP: findCodeByName(literalMap,"JCKT", jutyu.replace(/業務$/,"")),
+    EIGYCD: findEigyoCodeByName(xmlFindText(root,"請負者情報","事業所","事業所名")),
+    JVNM: (!jutyu || jutyu.startsWith("単独")) ? "" : xmlFindText(root,"件名"),
+  };
+  const engRows=xmlAll(root,"技術者情報").map((el)=>{
+    const name=xmlFindText(el,"氏名");
+    const roleRaw=xmlFindText(el,"役割");
+    // テクリスの役割は「管理（主任）技術者」「照査技術者」など。括弧書きを外して役割マスタと照合する（例：管理技術者）
+    const roleText=roleRaw.replace(/[（(][^）)]*[）)]/g,"").trim();
+    const emp=findEmployeeByName(employeeMap, name);
+    const periods=xmlAll(el,"従事期間").slice(0,3).map((p)=>({from:xmlFindText(p,"開始年月日"), to:xmlFindText(p,"完了年月日")}));
+    while(periods.length<3) periods.push({from:"", to:""});
+    const jwariPct=computeEngagementPct(periods.filter((p)=>p.from), header.KOKF, header.KOKT);
+    return {
+      role: roleRaw,
+      POSICD: findCodeByName(literalMap,"TRGT",roleText) || findCodeByName(literalMap,"TRGT",roleRaw),
+      name,
+      ENGCD: emp ? emp.ENGCD : "",
+      matched: !!emp,
+      KOKF01: periods[0].from, KOKT01: periods[0].to,
+      KOKF02: periods[1].from, KOKT02: periods[1].to,
+      KOKF03: periods[2].from, KOKT03: periods[2].to,
+      JWARI: jwariPct===null ? "" : String(jwariPct),
+    };
+  });
+  return {
+    header, engRows, kindRows:[],
+    rawGaiyo: xmlFindText(root,"業務概要"),
+    unsupportedKind: false,
+    isTecris: true,
+  };
 }
 
 function parseCorinsXml(xmlString, literalMap, employeeMap){
@@ -2268,7 +2368,7 @@ function parseCorinsXml(xmlString, literalMap, employeeMap){
   }
   const root=doc.documentElement;
   if(!root || root.tagName!=="コリンズ"){
-    return {error:"コリンズ形式のXMLではないようです（ルート要素が<コリンズ>ではありません）"};
+    return {error:"コリンズ・テクリス形式のXMLではないようです（ルート要素が<コリンズ>または<テクリス>ではありません）"};
   }
 
   const {kya1, kya2}=splitOrderer(xmlFindText(root,"発注機関情報","発注機関分類名"));
@@ -2279,6 +2379,7 @@ function parseCorinsXml(xmlString, literalMap, employeeMap){
 
   const kyknIncl=parseFloat(xmlFindText(root,"請負金額"));
   const header={
+    DATA_SRC: "コリンズ", // 実績の種類：コリンズ（工事実績）
     TNO: xmlFindText(root,"登録番号"),
     TKIND: tkind,
     // 変更登録の場合のみ、<登録種別><変更回数>を保持する（画面では「変更１回」のように表示）
@@ -2389,6 +2490,7 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
   const [fPointMin,setFPointMin]=useState("");
   // 施工場所（部分一致）・契約金額（税抜、○○円以上／以下）
   const [fPlace,setFPlace]=useState("");
+  const [fDataSrc,setFDataSrc]=useState(""); // 実績の種類：""＝すべて／"corins"＝コリンズのみ／"tecris"＝テクリスのみ
   const [fAmount,setFAmount]=useState("");      // 数字のみ（カンマなし）で保持
   const [fAmountMode,setFAmountMode]=useState("min"); // "min"=以上 / "max"=以下
   const [filterSearched,setFilterSearched]=useState(false);
@@ -2491,6 +2593,8 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
         const pt = (r.POINT===undefined||r.POINT===null||r.POINT==="") ? null : parseFloat(r.POINT);
         if(pt===null || isNaN(pt) || pt<pointMinN) return false;
       }
+      if(fDataSrc==="corins" && isTecrisRecord(r)) return false;
+      if(fDataSrc==="tecris" && !isTecrisRecord(r)) return false;
       if(placeKw){
         const place=String(r.SEAD||"").replace(/[\s\u3000]/g,"");
         if(!place.includes(placeKw)) return false;
@@ -2535,14 +2639,14 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
     }).sort((a,b)=>compareConstno(a.CONSTNO,b.CONSTNO)).slice(0,300);
   },[filterSearched, constrsltRecords, kindByConst, fFyFrom, fFyFromMonth, fFyTo, fFyToMonth,
      fSelectedGateCategory, fSelectedGateType, fSelectedGateStructure, fSelectedKaihei, fSelectedSesu, filterGateHierarchyByCode,
-     fKeikMin, fHeighMin, fAreaMin, fAreaIncludeSuis, fSuisMin, fSyusMin, fHoryuMin, fPointMin, fPlace, fAmount, fAmountMode, query]);
+     fKeikMin, fHeighMin, fAreaMin, fAreaIncludeSuis, fSuisMin, fSyusMin, fHoryuMin, fPointMin, fPlace, fAmount, fAmountMode, fDataSrc, query]);
 
   const resetFilter=()=>{
     setFFyFrom(currentFY-9); setFFyFromMonth("04"); setFFyTo(currentFY); setFFyToMonth("04");
     setFSelectedGateCategory([]); setFSelectedGateType([]); setFSelectedGateStructure([]); setFSelectedKaihei([]); setFSelectedSesu([]);
     setFKeikMin(""); setFHeighMin(""); setFAreaMin(""); setFAreaIncludeSuis(false);
     setFSuisMin(""); setFSyusMin(""); setFHoryuMin(""); setFPointMin(""); setQuery("");
-    setFPlace(""); setFAmount(""); setFAmountMode("min");
+    setFPlace(""); setFAmount(""); setFAmountMode("min"); setFDataSrc("");
     setFIncludeRetired(false);
     setFilterSearched(false);
   };
@@ -2654,10 +2758,16 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
     const cn=xmlConstno.trim();
     if(!cn){ setXmlError("工番を入力してください（XMLには工番の情報が含まれていないため）"); return; }
     if(!xmlRaw.trim()){ setXmlError("XMLの内容を貼り付けてください"); return; }
-    const parsed=parseCorinsXml(xmlRaw, literalMap, employeeMap);
+    const parsed=parseJissekiXml(xmlRaw, literalMap, employeeMap);
     if(parsed.error){ setXmlError(parsed.error); return; }
 
     const exists=constrsltRecords.some((r)=>r.CONSTNO===cn);
+    // 既存の工番の実績の種類と、取り込むXMLの種類が違う場合は確認する（例：コリンズの工事にテクリスのXMLを取り込もうとしている）
+    const existing=exists ? constrsltRecords.find((r)=>r.CONSTNO===cn) : null;
+    if(existing && isTecrisRecord(existing)!==!!parsed.isTecris){
+      if(!window.confirm("工番 "+cn+" は「"+dataSrcLabel(existing)+"」として登録されていますが、取り込むXMLは"
+        +(parsed.isTecris ? "テクリス（業務実績）" : "コリンズ（工事実績）")+"です。\n取り込むと、この工番の実績の種類も変わります。よろしいですか？")) return;
+    }
 
     // ②種別：既存工番への追加取込みでは種別には一切触れない（新規登録時のみXMLの種別情報を登録する）。
     const newKinds = exists ? null : parsed.kindRows
@@ -2676,9 +2786,9 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
     onImportCorins(cn, exists, parsed.header, newKinds, newEng);
 
     const unmatched=parsed.engRows.filter((e)=>!e.matched).map((e)=>e.name);
-    let msg=exists
+    let msg=(parsed.isTecris ? "【テクリス（業務実績）として取り込みました】" : "")+(exists
       ? ("既存の工事を更新しました。工事情報を更新し、技術者"+parsed.engRows.length+"件をXMLの内容で置き換えました（種別は変更していません）。")
-      : ("新規登録しました。種別"+parsed.kindRows.length+"件、技術者"+parsed.engRows.length+"件を取り込みました。");
+      : ("新規登録しました。"+(parsed.isTecris ? "" : "種別"+parsed.kindRows.length+"件、")+"技術者"+parsed.engRows.length+"件を取り込みました。"));
     if(!exists && parsed.unsupportedKind) msg+=" ※この工種カテゴリの種別自動判定には対応していないため、種別は0件です。手動で追加してください。";
     if(unmatched.length) msg+=" ※社員データに見つからなかった技術者："+unmatched.join("、")+"（技術者在籍・所属管理で先に登録してから、種別・技術者の編集でコードを入力してください）";
     msg+=" 必ず内容を確認・修正してください（従事割合は従事期間（XMLに複数あれば合計）と工期全体から自動算出した参考値、製据区分などXMLに無い項目は空欄になっています。金額は税込→税抜きに換算済みです）。";
@@ -2698,7 +2808,7 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
         </div>
         {canEdit &&
           <span style={{display:"flex", gap:8}}>
-            <button className="btn-outline" onClick={()=>{ setShowXml((v)=>!v); setXmlError(""); setXmlResultMsg(""); }}><Ic.Upload/> コリンズXMLから取込</button>
+            <button className="btn-outline" onClick={()=>{ setShowXml((v)=>!v); setXmlError(""); setXmlResultMsg(""); }}><Ic.Upload/> コリンズ・テクリスXMLから取込</button>
             <button className="btn-outline" onClick={openNewForm}><Ic.Plus/> 新規工事を登録</button>
           </span>
         }
@@ -2707,7 +2817,8 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
       {showXml &&
         <div className="master-add-form" style={{flexDirection:"column", alignItems:"stretch", marginBottom:18}}>
           <p style={{fontSize:12,color:"var(--muted)",margin:"0 0 10px"}}>
-            コリンズから出力したXMLを貼り付けると、工事情報・種別・技術者を自動で取り込みます。
+            コリンズ（工事実績）またはテクリス（業務実績）から出力したXMLを貼り付けると、工事情報・種別・技術者を自動で取り込みます（どちらのXMLかは自動で判別します）。
+            テクリスのXMLは「テクリス（業務実績）」の印を付けて登録します（種別はテクリスに無いため登録しません）。
             工番はXMLに含まれないため、既存の工番なら工事情報・技術者情報を更新し、新しい工番なら工事情報・種別・技術者を新規登録します。
             既存の工番の技術者情報は、追加ではなくXMLの内容で全て置き換わります（種別は変更しません）。
             取り込み後は必ず内容を確認・修正してください（従事割合は従事期間（複数ある場合は合計）と工期全体から自動算出した参考値、製据区分などXMLに無い項目は空欄になります。金額は税込→税抜きに換算します）。
@@ -2888,6 +2999,19 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
 
           <div className="field-row pair-row">
             <div className="pair-group-grow">
+              <div className="field-label">実績の種類</div>
+              <div className="field-control">
+                <select value={fDataSrc} onChange={(e)=>setFDataSrc(e.target.value)}>
+                  <option value="">すべて（コリンズ・テクリス）</option>
+                  <option value="corins">コリンズ（工事実績）のみ</option>
+                  <option value="tecris">テクリス（業務実績）のみ</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="field-row pair-row">
+            <div className="pair-group-grow">
               <div className="field-label">施工場所</div>
               <div className="field-control">
                 <input type="text" value={fPlace} onChange={(e)=>setFPlace(e.target.value)} placeholder="部分一致（任意）例）高知県、江戸川区"/>
@@ -2929,7 +3053,7 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
               return (
               <div key={r.CONSTNO} className="master-row" style={{gridTemplateColumns:cols, cursor:"pointer"}} onClick={()=>pickFromFilter(r.CONSTNO)}>
                 <span className="m-code">{r.CONSTNO}</span>
-                <span className="m-name">{r.NAM1}{r.NAM2}</span>
+                <span className="m-name">{isTecrisRecord(r) && <span className="src-badge tecris" style={{marginLeft:0, marginRight:6}}>テクリス</span>}{r.NAM1}{r.NAM2}</span>
                 {showPlace && <span className="m-comp" title={r.SEAD||""}>{r.SEAD||"-"}</span>}
                 {showAmount && <span className="m-comp" style={{textAlign:"right", fontFamily:"var(--mono)"}}>{fmtMoney(r.KYKN)}円</span>}
                 <span className="m-comp" style={{textAlign:"right", whiteSpace:"nowrap"}}>
@@ -2965,7 +3089,18 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
             <table className="detail-info-table">
               <tbody>
                 <tr>
-                  <th>工番</th><td className="mono">{proj.CONSTNO}</td>
+                  <th>工番</th><td className="mono">
+                    {proj.CONSTNO}
+                    {editingHeader ? (
+                      <select className="dt-select" style={{marginLeft:8, width:"auto"}} value={isTecrisRecord(headerDraft) ? DATA_SRC_TECRIS : ""}
+                        title="実績の種類" onChange={(e)=>setHf("DATA_SRC")(e.target.value || "コリンズ")}>
+                        <option value="">コリンズ（工事実績）</option>
+                        <option value={DATA_SRC_TECRIS}>テクリス（業務実績）</option>
+                      </select>
+                    ) : (
+                      <span className={"src-badge"+(isTecrisRecord(proj)?" tecris":"")} title="実績の種類">{isTecrisRecord(proj) ? "テクリス（業務実績）" : "コリンズ（工事実績）"}</span>
+                    )}
+                  </td>
                   <th>工事点数</th><td className="num">{editingHeader ? <DTInput value={hf("POINT")} onChange={setHf("POINT")} mono/> : (proj.POINT || "-")}</td>
                   <th>工事表彰</th><td title="工事表彰PDFのリンクの有無で自動判定しています">{proj.AWARD_PDF_URL ? "あり" : "なし"}</td>
                   <th>支店</th><td>{editingHeader ? <DTSelect value={hf("EIGYCD")} onChange={setHf("EIGYCD")} options={eigyoOpts}/> : (branchName(proj.EIGYCD) || "-")}</td>
