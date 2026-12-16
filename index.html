@@ -413,6 +413,7 @@
     padding:6px 8px;cursor:pointer;width:fit-content;}
   .m-lic-toggle:hover{border-color:var(--cyan);}
   /* 実績の種類（コリンズ／テクリス）の印 */
+  .master-row.cd-row-selected{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent);}
   .src-badge{display:inline-block;margin-left:8px;font-family:var(--sans, inherit);font-size:10.5px;font-weight:700;padding:1px 7px;
     border-radius:999px;background:var(--panel-raised);color:var(--muted);border:1px solid var(--line-soft);vertical-align:middle;white-space:nowrap;}
   .src-badge.tecris{background:var(--amber-soft);color:var(--amber);border-color:transparent;}
@@ -2456,6 +2457,12 @@ function parseCorinsXml(xmlString, literalMap, employeeMap){
   };
 }
 
+// 一度開いた画面を、別の画面に移っても閉じずに隠しておくための入れ物。
+// 隠れている間は中身を描き直さない（重い画面が、他の画面の操作のたびに描き直されないようにする）。
+const KeepAlive=React.memo(function KeepAlive({active, children}){
+  return <div style={active ? undefined : {display:"none"}}>{children}</div>;
+}, (prev, next)=> !prev.active && !next.active);
+
 function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalMap, employeeMap, initialConstno, jumpNonce, canEdit, onSaveProject, onSaveKinds, onSaveEng, onSaveKindsAndEng, onCreateProject, onImportCorins}){
   const [query,setQuery]=useState("");
   const [selected,setSelected]=useState(null);
@@ -2490,7 +2497,10 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
   const [fPointMin,setFPointMin]=useState("");
   // 施工場所（部分一致）・契約金額（税抜、○○円以上／以下）
   const [fPlace,setFPlace]=useState("");
-  const [fDataSrc,setFDataSrc]=useState(""); // 実績の種類：""＝すべて／"corins"＝コリンズのみ／"tecris"＝テクリスのみ
+  const [fDataSrc,setFDataSrc]=useState("");
+  // 発注者（KYA1）・担当事務所（KYA2）：部分一致（空白は無視）
+  const [fOrderer,setFOrderer]=useState("");
+  const [fOffice,setFOffice]=useState(""); // 実績の種類：""＝すべて／"corins"＝コリンズのみ／"tecris"＝テクリスのみ
   const [fAmount,setFAmount]=useState("");      // 数字のみ（カンマなし）で保持
   const [fAmountMode,setFAmountMode]=useState("min"); // "min"=以上 / "max"=以下
   const [filterSearched,setFilterSearched]=useState(false);
@@ -2498,7 +2508,6 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
   useEffect(()=>{
     if(initialConstno){
       setSelected(initialConstno);
-      setQuery(initialConstno);
       setEditingHeader(false);
       setEditingRows(false);
     }
@@ -2578,6 +2587,8 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
     const pointMinN=condNum(fPointMin);
     // 施工場所：空白（全角・半角）を無視して部分一致で比較する（例：「高知県」→施工場所に高知県を含む工事）
     const placeKw=fPlace.replace(/[\s\u3000]/g,"");
+    const ordererKw=fOrderer.replace(/[\s\u3000]/g,"");
+    const officeKw=fOffice.replace(/[\s\u3000]/g,"");
     const amountN=fAmount==="" ? null : parseFloat(fAmount);
     const hasKindFilter = fSelectedGateCategory.length || fSelectedGateType.length || fSelectedGateStructure.length || fSelectedKaihei.length || fSelectedSesu.length || keikMinN!==null || heighMinN!==null || areaMinN!==null || suisMinN!==null || syusMinN!==null || horyuMinN!==null;
 
@@ -2593,6 +2604,8 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
         const pt = (r.POINT===undefined||r.POINT===null||r.POINT==="") ? null : parseFloat(r.POINT);
         if(pt===null || isNaN(pt) || pt<pointMinN) return false;
       }
+      if(ordererKw && !String(r.KYA1||"").replace(/[\s\u3000]/g,"").includes(ordererKw)) return false;
+      if(officeKw && !String(r.KYA2||"").replace(/[\s\u3000]/g,"").includes(officeKw)) return false;
       if(fDataSrc==="corins" && isTecrisRecord(r)) return false;
       if(fDataSrc==="tecris" && !isTecrisRecord(r)) return false;
       if(placeKw){
@@ -2639,19 +2652,28 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
     }).sort((a,b)=>compareConstno(a.CONSTNO,b.CONSTNO)).slice(0,300);
   },[filterSearched, constrsltRecords, kindByConst, fFyFrom, fFyFromMonth, fFyTo, fFyToMonth,
      fSelectedGateCategory, fSelectedGateType, fSelectedGateStructure, fSelectedKaihei, fSelectedSesu, filterGateHierarchyByCode,
-     fKeikMin, fHeighMin, fAreaMin, fAreaIncludeSuis, fSuisMin, fSyusMin, fHoryuMin, fPointMin, fPlace, fAmount, fAmountMode, fDataSrc, query]);
+     fKeikMin, fHeighMin, fAreaMin, fAreaIncludeSuis, fSuisMin, fSyusMin, fHoryuMin, fPointMin, fPlace, fAmount, fAmountMode, fDataSrc, fOrderer, fOffice, query]);
 
   const resetFilter=()=>{
     setFFyFrom(currentFY-9); setFFyFromMonth("04"); setFFyTo(currentFY); setFFyToMonth("04");
     setFSelectedGateCategory([]); setFSelectedGateType([]); setFSelectedGateStructure([]); setFSelectedKaihei([]); setFSelectedSesu([]);
     setFKeikMin(""); setFHeighMin(""); setFAreaMin(""); setFAreaIncludeSuis(false);
     setFSuisMin(""); setFSyusMin(""); setFHoryuMin(""); setFPointMin(""); setQuery("");
-    setFPlace(""); setFAmount(""); setFAmountMode("min"); setFDataSrc("");
+    setFPlace(""); setFAmount(""); setFAmountMode("min"); setFDataSrc(""); setFOrderer(""); setFOffice("");
     setFIncludeRetired(false);
     setFilterSearched(false);
   };
 
-  const pickFromFilter=(cn)=>{ setSelected(cn); setQuery(cn); };
+  // 検索結果の一覧から工事を開く。一覧は絞り込まずにそのまま残し（以前は工番で絞り込んでいたため一覧に戻れなかった）、
+  // 詳細へスクロールする。詳細の「検索結果一覧に戻る」で、開いた行の位置へ戻る。
+  const pickFromFilter=(cn)=>{
+    setSelected(cn);
+    setTimeout(()=>{ const el=document.getElementById("cd-detail-top"); if(el && el.scrollIntoView) el.scrollIntoView({behavior:"smooth", block:"start"}); }, 50);
+  };
+  const backToFilterList=()=>{
+    const el=document.getElementById("cd-row-"+selected) || document.getElementById("cd-result-list");
+    if(el && el.scrollIntoView) el.scrollIntoView({behavior:"smooth", block:"center"});
+  };
 
   const proj=useMemo(()=> selected ? constrsltRecords.find((r)=>r.CONSTNO===selected) : null, [constrsltRecords, selected]);
   const kinds=useMemo(()=> (selected && kindByConst[selected]) || [], [selected, kindByConst]);
@@ -2999,6 +3021,21 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
 
           <div className="field-row pair-row">
             <div className="pair-group-grow">
+              <div className="field-label">発注者</div>
+              <div className="field-control">
+                <input type="text" value={fOrderer} onChange={(e)=>setFOrderer(e.target.value)} placeholder="部分一致（任意）例）関東地方整備局、高知県"/>
+              </div>
+            </div>
+            <div className="pair-group-grow">
+              <div className="field-label">担当事務所</div>
+              <div className="field-control">
+                <input type="text" value={fOffice} onChange={(e)=>setFOffice(e.target.value)} placeholder="部分一致（任意）例）江戸川河川事務所"/>
+              </div>
+            </div>
+          </div>
+
+          <div className="field-row pair-row">
+            <div className="pair-group-grow">
               <div className="field-label">実績の種類</div>
               <div className="field-control">
                 <select value={fDataSrc} onChange={(e)=>setFDataSrc(e.target.value)}>
@@ -3044,16 +3081,18 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
 
       {filterSearched &&
         <div style={{marginTop:16}}>
-          <p className="sub" style={{marginBottom:10}}>{filterResults.length}件が該当しました{filterResults.length>=300 && "（上位300件を表示）"}</p>
+          <p className="sub" id="cd-result-list" style={{marginBottom:10}}>{filterResults.length}件が該当しました{filterResults.length>=300 && "（上位300件を表示）"}</p>
           <div className="master-list">
             {filterResults.map((r)=>{
               // 施工場所・契約金額で絞り込んだときは、その値も一覧に出して確認できるようにする
               const showPlace=!!fPlace.trim(), showAmount=fAmount!=="";
-              const cols="110px 1fr"+(showPlace?" 180px":"")+(showAmount?" 130px":"")+" 90px 140px 140px";
+              const showOrderer=!!(fOrderer.trim()||fOffice.trim());
+              const cols="110px 1fr"+(showOrderer?" 200px":"")+(showPlace?" 180px":"")+(showAmount?" 130px":"")+" 90px 140px 140px";
               return (
-              <div key={r.CONSTNO} className="master-row" style={{gridTemplateColumns:cols, cursor:"pointer"}} onClick={()=>pickFromFilter(r.CONSTNO)}>
+              <div key={r.CONSTNO} id={"cd-row-"+r.CONSTNO} className={"master-row"+(r.CONSTNO===selected?" cd-row-selected":"")} style={{gridTemplateColumns:cols, cursor:"pointer"}} onClick={()=>pickFromFilter(r.CONSTNO)}>
                 <span className="m-code">{r.CONSTNO}</span>
                 <span className="m-name">{isTecrisRecord(r) && <span className="src-badge tecris" style={{marginLeft:0, marginRight:6}}>テクリス</span>}{r.NAM1}{r.NAM2}</span>
+                {showOrderer && <span className="m-comp" title={[r.KYA1,r.KYA2].filter(Boolean).join(" ")}>{[r.KYA1,r.KYA2].filter(Boolean).join(" ")||"-"}</span>}
                 {showPlace && <span className="m-comp" title={r.SEAD||""}>{r.SEAD||"-"}</span>}
                 {showAmount && <span className="m-comp" style={{textAlign:"right", fontFamily:"var(--mono)"}}>{fmtMoney(r.KYKN)}円</span>}
                 <span className="m-comp" style={{textAlign:"right", whiteSpace:"nowrap"}}>
@@ -3071,9 +3110,12 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
       }
 
       {proj &&
-        <div style={{marginTop:20}}>
+        <div style={{marginTop:20}} id="cd-detail-top">
           <div className="res-hd" style={{marginBottom:10}}>
-            <div></div>
+            <div>
+              {filterSearched && filterResults.some((x)=>x.CONSTNO===proj.CONSTNO) &&
+                <button className="btn-ghost" onClick={backToFilterList}>↑ 検索結果一覧に戻る</button>}
+            </div>
             {canEdit && (
               editingHeader ? (
                 <span style={{display:"flex",gap:8}}>
@@ -3350,7 +3392,7 @@ function ConstructionDetail({constrsltRecords, kindByConst, engRecords, literalM
                           <td className="num">{installPct===100 ? <span className="jwari-full">100%</span> : (installPct!==null ? installPct+"%" : "-")}</td>
                           <td className="num">
                             {jwariPct===100
-                              ? <span className="jwari-full">専任(100%)</span>
+                              ? <span className="jwari-full" title="工期全体に従事（従事割合100%）。役割に関係なく付く表示で、建設業法上の「専任」の意味ではありません">全期間従事(100%)</span>
                               : (jwariPct!==null ? jwariPct+"%" : "-")}
                           </td>
                         </React.Fragment>
@@ -6766,9 +6808,59 @@ function App(){
   const [sortMode,setSortMode]=useState("default");
   const [includeRetired,setIncludeRetired]=useState(false);
   const [includeOfficeTech,setIncludeOfficeTech]=useState(false); // OFF=営業所専任技術者は候補から除外（デフォルト）
-  const [activeTab,setActiveTab]=useState("search");
+  const [activeTab,setActiveTabRaw]=useState("search");
+  // 画面（タブ）の移動履歴。ブラウザの履歴（history.pushState）にも積むので、ブラウザの「戻る」でも前の画面に戻れる。
+  // navBack：戻り先の画面の一覧（古い順）。画面ごとのスクロール位置も覚えて、戻ったときに元の位置へ戻す。
+  const TAB_LABELS={search:"配置候補検索", detail:"工事詳細検索", personnel:"人事資格検索", assign:"配置状況",
+    bids:"入札の記録", master:"技術者在籍・所属管理", mastermaint:"マスタメンテナンス"};
+  const [navBack,setNavBack]=useState([]);
+  const scrollByTabRef=useRef({});
+  const activeTabRef=useRef("search");
+  const pendingScrollRef=useRef(null);
+  const setActiveTab=(tab)=>{
+    const cur=activeTabRef.current;
+    if(tab===cur) return;
+    scrollByTabRef.current[cur]=window.scrollY||0;
+    const back=[...navBack, cur].slice(-30);
+    try{ window.history.pushState({appTab:tab, back}, ""); }catch(e){}
+    setNavBack(back);
+    activeTabRef.current=tab;
+    pendingScrollRef.current=0;
+    setActiveTabRaw(tab);
+  };
+  const goBackTab=()=>{ try{ window.history.back(); }catch(e){} };
+  useEffect(()=>{
+    try{ window.history.replaceState({appTab:"search", back:[]}, ""); }catch(e){}
+    const onPop=(e)=>{
+      const st=e.state;
+      if(!st || !st.appTab) return;
+      scrollByTabRef.current[activeTabRef.current]=window.scrollY||0;
+      activeTabRef.current=st.appTab;
+      pendingScrollRef.current=scrollByTabRef.current[st.appTab]||0;
+      setNavBack(st.back||[]);
+      setActiveTabRaw(st.appTab);
+    };
+    window.addEventListener("popstate", onPop);
+    return ()=>window.removeEventListener("popstate", onPop);
+  },[]);
+  useEffect(()=>{
+    if(pendingScrollRef.current===null) return;
+    const y=pendingScrollRef.current; pendingScrollRef.current=null;
+    setTimeout(()=>{ try{ window.scrollTo(0, y); }catch(e){} }, 30);
+  },[activeTab]);
+  // 一度開いた画面（配置候補検索以外の主な画面）は、別の画面に移っても閉じずに隠しておき、戻ったときに検索結果などを残す
+  const [visitedTabs,setVisitedTabs]=useState({});
+  useEffect(()=>{ setVisitedTabs((v)=> v[activeTab] ? v : {...v, [activeTab]:true}); },[activeTab]);
   const [jumpToConstno,setJumpToConstno]=useState(null);
   const [jumpNonce,setJumpNonce]=useState(0);
+  const kindByConstForDetail=useMemo(()=>{
+    const map={};
+    (datasets.kind?.records||[]).forEach((r)=>{
+      if(!map[r.CONSTNO]) map[r.CONSTNO]=[];
+      map[r.CONSTNO].push(r);
+    });
+    return map;
+  },[datasets.kind]);
   const goToConstno=(cn)=>{ setJumpToConstno(cn); setJumpNonce((n)=>n+1); setActiveTab("detail"); };
   const [jumpToEngcd,setJumpToEngcd]=useState(null);
   const [jumpEngcdNonce,setJumpEngcdNonce]=useState(0);
@@ -7819,7 +7911,7 @@ function App(){
                                 onClick={()=>setVerifyStatus(r.engcd, en.constno, en.posicd, "no", en.autoQualifies)}>
                                 <Ic.X size={13}/> 無
                               </button>
-                              {en.isAutoVerified && <span className="auto-tag" title="製据区分が「据付/製据」かつ据付期間内100%または専任100%のため自動判定">自動</span>}
+                              {en.isAutoVerified && <span className="auto-tag" title="製据区分が「据付/製据」かつ据付期間内100%または全期間従事（従事割合100%）のため自動判定">自動</span>}
                               {en.verifyStatus && !en.isAutoVerified &&
                                 <span className="session-tag" title="手動による有/無の判定は保存されず、次にページを開く・再検索すると自動判定に戻ります">一時判定</span>
                               }
@@ -7878,7 +7970,7 @@ function App(){
                           {" ／ 従事割合: "}
                           {en.jwari!==undefined && en.jwari!==null && en.jwari!=="" ? (
                             parseFloat(en.jwari)>=99.95
-                              ? <span className="jwari-full">専任(100%)</span>
+                              ? <span className="jwari-full" title="工期全体に従事（従事割合100%）。役割に関係なく付く表示で、建設業法上の「専任」の意味ではありません">全期間従事(100%)</span>
                               : <span>{en.jwari}%</span>
                           ) : "-"}
                         </div>
@@ -7939,6 +8031,13 @@ function App(){
         <p className="note" style={{marginBottom:14}}>※ 社員データ／コードマスタが未読込のため、氏名や種別名の一部がコード表示になっています。{canEdit ? "「データ更新」から追加できます。" : ""}</p>
       }
 
+      {navBack.length>0 &&
+        <div style={{marginBottom:8}}>
+          <button className="btn-ghost" onClick={goBackTab} title="直前に見ていた画面に戻ります（ブラウザの「戻る」と同じ）">
+            ← 前の画面に戻る（{TAB_LABELS[navBack[navBack.length-1]]||""}）
+          </button>
+        </div>
+      }
       <div className="tabs">
         <button className={"tab-btn"+(activeTab==="search"?" active":"")} onClick={()=>setActiveTab("search")}>配置候補検索</button>
         <button className={"tab-btn"+(activeTab==="detail"?" active":"")} onClick={()=>setActiveTab("detail")}>工事詳細検索</button>
@@ -7953,17 +8052,11 @@ function App(){
         }
       </div>
 
-      {activeTab==="detail" &&
+      {(activeTab==="detail" || visitedTabs.detail) &&
+        <KeepAlive active={activeTab==="detail"}>
         <ConstructionDetail
           constrsltRecords={datasets.constrslt.records}
-          kindByConst={(()=>{
-            const map={};
-            (datasets.kind.records||[]).forEach((r)=>{
-              if(!map[r.CONSTNO]) map[r.CONSTNO]=[];
-              map[r.CONSTNO].push(r);
-            });
-            return map;
-          })()}
+          kindByConst={kindByConstForDetail}
           engRecords={datasets.eng?.records || []}
           literalMap={literalMap}
           employeeMap={employeeMap}
@@ -8032,9 +8125,11 @@ function App(){
             persist(next);
           }}
         />
+        </KeepAlive>
       }
 
-      {activeTab==="personnel" &&
+      {(activeTab==="personnel" || visitedTabs.personnel) &&
+        <KeepAlive active={activeTab==="personnel"}>
         <PersonnelQualification
           employees={datasets.employee?.records || []}
           enginfoRecords={datasets.enginfo?.records || []}
@@ -8092,9 +8187,11 @@ function App(){
             persist({...datasets, englicense:{records, filename: datasets.englicense?.filename}});
           }}
         />
+        </KeepAlive>
       }
 
-      {activeTab==="assign" &&
+      {(activeTab==="assign" || visitedTabs.assign) &&
+        <KeepAlive active={activeTab==="assign"}>
         <AssignmentGantt
           assignRecords={datasets.assign?.records || []}
           employeeMap={employeeMap}
@@ -8105,6 +8202,7 @@ function App(){
           initialPersonName={jumpToAssignPersonName}
           jumpNonce={jumpAssignPersonNonce}
         />
+        </KeepAlive>
       }
 
       {activeTab==="master" && canEdit &&
@@ -8452,6 +8550,14 @@ function App(){
                     <div style={{minWidth:140}}>
                       <MultiSelect options={KBN_HIDE_OPTIONS} selected={excludedKbnTypes} onChange={setExcludedKbnTypes} placeholder="指定なし"/>
                     </div>
+                    {/* 新設の実績のみ：「非表示にする区分」で修理・修繕と更新の両方を選ぶのと同じ */}
+                    <label className="chk-inline" style={{width:"fit-content"}}
+                      title="区分が「修理・修繕」「更新」の実績を除き、新設（製作・据付・製据）の実績だけで判定します。「非表示にする区分」で両方を選ぶのと同じです">
+                      <input type="checkbox"
+                        checked={KBN_HIDE_OPTIONS.every((o)=>excludedKbnTypes.includes(o.code))}
+                        onChange={(e)=>setExcludedKbnTypes(e.target.checked ? KBN_HIDE_OPTIONS.map((o)=>o.code) : [])}/>
+                      <span style={{color:"var(--muted)", fontWeight:500, fontSize:12.5}}>新設の実績のみ</span>
+                    </label>
                   </div>
                 }
                 {!showConsiderList &&
