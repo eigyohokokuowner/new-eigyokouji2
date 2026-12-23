@@ -413,6 +413,31 @@
     padding:6px 8px;cursor:pointer;width:fit-content;}
   .m-lic-toggle:hover{border-color:var(--cyan);}
   /* 実績の種類（コリンズ／テクリス）の印 */
+  /* 組織ツリー・異動の一括入力 */
+  .org-tree{border:1px solid var(--line-soft);border-radius:10px;background:var(--panel);padding:4px 0;}
+  .org-row{display:flex;align-items:center;gap:8px;padding:4px 10px;border-bottom:1px solid var(--line-soft);min-height:34px;}
+  .org-row:hover{background:var(--panel-sunk);}
+  .org-toggle{background:none;border:none;cursor:pointer;color:var(--muted);padding:0;width:16px;display:inline-flex;}
+  .org-toggle:disabled{cursor:default;}
+  .org-name{font-size:13px;font-weight:600;color:var(--ink);}
+  .org-count{font-size:11.5px;color:var(--muted);background:var(--panel-raised);border:1px solid var(--line-soft);border-radius:999px;padding:1px 8px;cursor:pointer;}
+  .org-actions{margin-left:auto;display:flex;gap:2px;opacity:.35;}
+  .org-row:hover .org-actions{opacity:1;}
+  .org-actions .btn-ghost{font-size:11.5px;padding:3px 7px;}
+  .org-inline{display:inline-flex;gap:6px;align-items:center;}
+  .org-sub{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 10px;background:var(--panel-sunk);font-size:12px;border-bottom:1px solid var(--line-soft);}
+  .org-members{gap:4px;}
+  .m-input.org-picker{width:100%;}
+  .m-input.org-picker.invalid{border-color:var(--red);background:var(--red-soft, #fdecec);}
+  .tr-panel{border:1px solid var(--line);border-radius:10px;background:var(--panel-sunk);padding:12px 14px;margin:10px 0;}
+  .tr-hd{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px;}
+  .tr-top{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:12.5px;}
+  .tr-top input[type="date"]{font-size:12.5px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;}
+  .tr-common{display:inline-flex;gap:6px;align-items:center;}
+  .tr-grid{display:grid;grid-template-columns:130px minmax(0,1.3fr) minmax(0,1.6fr) 130px 30px;gap:6px;align-items:center;margin-bottom:4px;}
+  .tr-grid-head{font-size:11px;color:var(--muted);font-weight:600;}
+  .tr-cur{font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  @media (max-width: 760px){ .tr-grid{grid-template-columns:1fr;} .org-actions{opacity:1;flex-wrap:wrap;} }
   .master-row.cd-row-selected{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent);}
   .src-badge{display:inline-block;margin-left:8px;font-family:var(--sans, inherit);font-size:10.5px;font-weight:700;padding:1px 7px;
     border-radius:999px;background:var(--panel-raised);color:var(--muted);border:1px solid var(--line-soft);vertical-align:middle;white-space:nowrap;}
@@ -1002,7 +1027,7 @@ function parseCsvFile(file){
 // fallback系＝CSV側が空/列なしのときだけ既存値を残す。always系＝CSVに値があっても常に既存値を残す（上書きしない）。
 const MANUAL_KEYS = {
   // EMP_NO / EMP_NO_HISTORY：社員番号の履歴（画面で入力する項目。社員データCSVの再取り込みで消さない）
-  employee:["OFFICE_TECH","RETIRE_DATE","HR_DATE","CONST_KBN","WORKPLACE","EMP_TYPE","OLD_NAME","NEW_NAME","NAME_CHANGE_TYPE","NAME_CHANGE","REG_CPDS","REG_CPD_NORIN","REG_CORINS","EMP_NO","EMP_NO_HISTORY"],
+  employee:["OFFICE_TECH","RETIRE_DATE","HR_DATE","CONST_KBN","WORKPLACE","EMP_TYPE","OLD_NAME","NEW_NAME","NAME_CHANGE_TYPE","NAME_CHANGE","REG_CPDS","REG_CPD_NORIN","REG_CORINS","EMP_NO","EMP_NO_HISTORY","ORG_ID"],
 };
 const ALWAYS_KEEP_KEYS = {
   // DATA_SRC：実績の種類（""またはなし＝コリンズ（工事実績）／"テクリス"＝テクリス（業務実績））。XML取込みで付ける印なので、CSVの再取り込みで消さない。
@@ -1046,7 +1071,8 @@ function dedupeEngLicense(records){
 /* ---------------- storage helpers (Firebase Firestore) ----------------
    1データ種別＝1コレクション、1行＝1ドキュメントとしてFirestoreに保存する。
    保存のたびに、前回の状態と比べて変化があった種別だけ差分（追加・更新・削除）を書き込む。 */
-const FS_TYPES=["constrslt","eng","kind","employee","literals","licenses","englicense","enginfo","verified","assign"];
+// org：組織ツリー、orghist：異動履歴・組織改正の履歴
+const FS_TYPES=["constrslt","eng","kind","employee","literals","licenses","englicense","enginfo","verified","assign","org","orghist"];
 
 function waitForFirebase(){
   return new Promise((resolve)=>{
@@ -1066,6 +1092,8 @@ function docIdFor(type, r){
     case "enginfo": return r.ENGCD;
     case "verified": return r.ENGCD+"__"+r.CONSTNO+"__"+r.POSICD;
     case "assign": return r.ID;
+    case "org": return r.ORGID;
+    case "orghist": return r.ID;
     case "kind":
     case "eng":
       return (r.CONSTNO||"")+"__"+(r.__seq!==undefined ? r.__seq : "0");
@@ -3814,12 +3842,483 @@ function PersonnelQualification({employees, enginfoRecords, licenses, engLicense
   );
 }
 
-function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLicenses, onGoToPersonnel, onRenameEmployee, onDeleteEmployee, countEngcdUsage}){
+/* ---------------- 組織ツリー（Firestore「org」）と異動履歴（「orghist」） ----------------
+   org      ：{ORGID, NAME, PARENT（上位組織のORGID。最上位は""）}
+   employee ：ORG_ID＝在職者の所属組織。DEPT＝組織ツリーから作った所属名（上位から順に半角空白でつないだもの）。
+              組織ツリーを直すと、在職者で ORG_ID が付いている人の DEPT を自動で書き換える。
+              退職者は最後の所属を DEPT の文字のまま残し、組織改正の影響を受けない（ORG_IDは残すが DEPT は書き換えない）。
+   orghist  ：{ID, KIND("異動"|"組織"), DATE(YYYYMMDD：発令日・実施日), ENGCD, NAME, FROM, TO, POS_FROM, POS_TO,
+               ACTION(組織：作成／改称／新設／移動／統合／削除／紐付け、異動：一括入力／個別編集), COUNT, NOTE, BY, AT}
+              FROM/TO はその時点の所属名（文字）で保存する（後の組織改称で過去の履歴が書き換わらないように）。 */
+function splitDeptPath(text){ return String(text||"").replace(/\u3000/g," ").split(/\s+/).filter(Boolean); }
+function normOrgName(s){ return String(s||"").normalize("NFKC").replace(/\s+/g,"").toLowerCase(); }
+function newOrgId(){ return "o"+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
+function todayYmd(){ const d=new Date(); return ""+d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0"); }
+function makeOrgHist(fields, by){
+  const base={ID:"h"+Date.now().toString(36)+Math.random().toString(36).slice(2,8), KIND:"", DATE:"", ENGCD:"", NAME:"",
+    FROM:"", TO:"", POS_FROM:"", POS_TO:"", ACTION:"", COUNT:0, NOTE:"", BY:by||"", AT:Date.now()};
+  const out={...base};
+  Object.keys(fields||{}).forEach((k)=>{ const v=fields[k]; out[k]=(v===undefined||v===null) ? (typeof base[k]==="number" ? 0 : "") : v; });
+  return out;
+}
+// 組織の索引：byId・子の一覧（名前順）・各組織のフルパス
+function orgIndex(orgs){
+  const byId={}, children={"":[]};
+  (orgs||[]).forEach((o)=>{ byId[o.ORGID]=o; });
+  (orgs||[]).forEach((o)=>{
+    const p=(o.PARENT && byId[o.PARENT]) ? o.PARENT : "";
+    (children[p]=children[p]||[]).push(o.ORGID);
+  });
+  Object.keys(children).forEach((k)=>{ children[k].sort((a,b)=>String(byId[a].NAME||"").localeCompare(String(byId[b].NAME||""),"ja")); });
+  const pathCache={};
+  const pathNames=(id)=>{
+    if(pathCache[id]) return pathCache[id];
+    const names=[]; const seen=new Set(); let cur=byId[id];
+    while(cur && !seen.has(cur.ORGID)){ seen.add(cur.ORGID); names.unshift(cur.NAME); cur=cur.PARENT ? byId[cur.PARENT] : null; }
+    pathCache[id]=names; return names;
+  };
+  const pathText=(id)=> byId[id] ? pathNames(id).join(" ") : "";
+  // フルパスの文字（空白の違いは無視）→ORGID
+  const byPath={};
+  (orgs||[]).forEach((o)=>{ byPath[splitDeptPath(pathText(o.ORGID)).join(" ")]=o.ORGID; });
+  const descendants=(id)=>{
+    const out=new Set(); const stack=[id];
+    while(stack.length){ const x=stack.pop(); if(out.has(x)) continue; out.add(x); (children[x]||[]).forEach((c)=>stack.push(c)); }
+    return out;
+  };
+  // ツリーの並び順（深さ優先）でのフルパス一覧
+  const ordered=[];
+  const walk=(pid, depth)=>{ (children[pid]||[]).forEach((id)=>{ ordered.push({id, depth, path:pathText(id), name:byId[id].NAME}); walk(id, depth+1); }); };
+  walk("",0);
+  return {byId, children, pathNames, pathText, byPath, descendants, ordered,
+    findByPathText:(text)=> byPath[splitDeptPath(text).join(" ")] || null};
+}
+// 今の在職者の所属の文字から、組織ツリーを作る（同じ並びの文字は同じ組織）。links：{ENGCD: ORGID}
+function buildOrgTreeFromEmployees(employees){
+  const orgs=[]; const byKey={}; const links={};
+  (employees||[]).forEach((e)=>{
+    if(e.STATUS==="retired") return;
+    const tokens=splitDeptPath(e.DEPT);
+    if(!tokens.length) return;
+    let parent="";
+    tokens.forEach((t,i)=>{
+      const key=tokens.slice(0,i+1).join(" ");
+      if(!byKey[key]){ const id=newOrgId()+i; byKey[key]=id; orgs.push({ORGID:id, NAME:t, PARENT:parent}); }
+      parent=byKey[key];
+    });
+    links[e.ENGCD]=parent;
+  });
+  return {orgs, links};
+}
+// 所属の文字のとおりの組織を探し、無い階層は作る。{orgs, id}
+function ensureOrgPath(orgs, text){
+  const tokens=splitDeptPath(text);
+  if(!tokens.length) return {orgs, id:""};
+  let list=[...orgs]; let parent="";
+  tokens.forEach((t)=>{
+    const hit=list.find((o)=> (o.PARENT||"")===parent && o.NAME===t);
+    if(hit){ parent=hit.ORGID; return; }
+    const id=newOrgId(); list.push({ORGID:id, NAME:t, PARENT:parent}); parent=id;
+  });
+  return {orgs:list, id:parent};
+}
+// 組織ツリーに合わせて、在職者（ORG_IDが付いている人）の DEPT を書き換える。退職者は触らない。
+function syncEmployeeDepts(employees, orgs){
+  const idx=orgIndex(orgs); let changed=0;
+  const next=(employees||[]).map((e)=>{
+    if(e.STATUS==="retired" || !e.ORG_ID || !idx.byId[e.ORG_ID]) return e;
+    const path=idx.pathText(e.ORG_ID);
+    if(path===(e.DEPT||"")) return e;
+    changed++; return {...e, DEPT:path};
+  });
+  return {employees:next, changed};
+}
+// 在職者で組織に紐付いていない人（ORG_ID が無い・存在しない組織を指している）
+function unlinkedActiveEmployees(employees, orgs){
+  const ids=new Set((orgs||[]).map((o)=>o.ORGID));
+  return (employees||[]).filter((e)=> e.STATUS!=="retired" && !(e.ORG_ID && ids.has(e.ORG_ID)));
+}
+function orgSiblingNameTaken(orgs, parent, name, exceptId){
+  return (orgs||[]).some((o)=> o.ORGID!==exceptId && (o.PARENT||"")===(parent||"") && o.NAME===name);
+}
+function orgOpRename(orgs, id, name){
+  const nm=String(name||"").trim();
+  if(!nm) throw new Error("名前を入力してください");
+  if(/\s/.test(nm)) throw new Error("組織名に空白は使えません（所属は空白で階層を区切っているため）");
+  const o=orgs.find((x)=>x.ORGID===id);
+  if(!o) throw new Error("組織が見つかりません");
+  if(orgSiblingNameTaken(orgs, o.PARENT, nm, id)) throw new Error("同じ階層に「"+nm+"」が既にあります。まとめる場合は「統合」を使ってください");
+  return orgs.map((x)=> x.ORGID===id ? {...x, NAME:nm} : x);
+}
+function orgOpAdd(orgs, parent, name){
+  const nm=String(name||"").trim();
+  if(!nm) throw new Error("名前を入力してください");
+  if(/\s/.test(nm)) throw new Error("組織名に空白は使えません（所属は空白で階層を区切っているため）");
+  if(orgSiblingNameTaken(orgs, parent, nm, null)) throw new Error("同じ階層に「"+nm+"」が既にあります");
+  const id=newOrgId();
+  return {orgs:[...orgs, {ORGID:id, NAME:nm, PARENT:parent||""}], id};
+}
+function orgOpMove(orgs, id, newParent){
+  const idx=orgIndex(orgs);
+  const o=idx.byId[id];
+  if(!o) throw new Error("組織が見つかりません");
+  if(newParent && idx.descendants(id).has(newParent)) throw new Error("自分自身や、自分の下の組織の下には移動できません");
+  if((o.PARENT||"")===(newParent||"")) throw new Error("すでにその組織の下にあります");
+  if(orgSiblingNameTaken(orgs, newParent, o.NAME, id)) throw new Error("移動先に同じ名前の組織があります。まとめる場合は「統合」を使ってください");
+  return orgs.map((x)=> x.ORGID===id ? {...x, PARENT:newParent||""} : x);
+}
+// 統合：src を dst に吸収する。src の下の組織は dst の下へ移す（同じ名前があればさらに統合）。所属している人も dst へ移す。
+function orgOpMerge(orgs, employees, srcId, dstId){
+  let idx=orgIndex(orgs);
+  if(!idx.byId[srcId] || !idx.byId[dstId]) throw new Error("組織が見つかりません");
+  if(srcId===dstId) throw new Error("同じ組織には統合できません");
+  if(idx.descendants(srcId).has(dstId)) throw new Error("自分の下の組織に統合することはできません");
+  let list=[...orgs]; const remap={};
+  const mergeInto=(s, d)=>{
+    remap[s]=d;
+    const kids=list.filter((x)=>(x.PARENT||"")===s);
+    kids.forEach((k)=>{
+      const same=list.find((x)=> x.ORGID!==k.ORGID && (x.PARENT||"")===d && x.NAME===k.NAME);
+      if(same) mergeInto(k.ORGID, same.ORGID);
+      else list=list.map((x)=> x.ORGID===k.ORGID ? {...x, PARENT:d} : x);
+    });
+    list=list.filter((x)=>x.ORGID!==s);
+  };
+  mergeInto(srcId, dstId);
+  // 退職者の ORG_ID も付け替える（DEPT は書き換えない。在職に戻したときに正しく紐付くように）
+  const emps=(employees||[]).map((e)=> (e.ORG_ID && remap[e.ORG_ID]) ? {...e, ORG_ID:remap[e.ORG_ID]} : e);
+  return {orgs:list, employees:emps};
+}
+function orgOpDelete(orgs, employees, id){
+  const idx=orgIndex(orgs);
+  if(!idx.byId[id]) throw new Error("組織が見つかりません");
+  const ids=idx.descendants(id);
+  const members=(employees||[]).filter((e)=> e.STATUS!=="retired" && ids.has(e.ORG_ID));
+  if(members.length) throw new Error("この組織（下の組織を含む）には在職者が"+members.length+"名います。先に別の組織へ「統合」するか、異動させてください");
+  return orgs.filter((o)=>!ids.has(o.ORGID));
+}
+
+// 所属（組織）を選ぶ入力欄：名前の一部を打つと、上位からのフルパスで候補が出る。value/onChange は ORGID。
+function OrgPicker({orgs, value, onChange, placeholder, style, excludeIds}){
+  const idx=useMemo(()=>orgIndex(orgs),[orgs]);
+  const options=useMemo(()=> idx.ordered.filter((o)=> !(excludeIds && excludeIds.has(o.id))), [idx, excludeIds]);
+  const listId=useRef("orgdl"+Math.random().toString(36).slice(2,9)).current;
+  const [text,setText]=useState(()=> value ? idx.pathText(value) : "");
+  const lastVal=useRef(value);
+  useEffect(()=>{
+    if(value!==lastVal.current){ lastVal.current=value; setText(value ? idx.pathText(value) : ""); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[value]);
+  const hit=(t)=>{ const key=splitDeptPath(t).join(" "); const o=options.find((x)=>splitDeptPath(x.path).join(" ")===key); return o ? o.id : ""; };
+  const invalid = !!text.trim() && !hit(text);
+  return (
+    <span style={{display:"inline-flex", flexDirection:"column", minWidth:0, ...(style||{})}}>
+      <input type="text" className={"m-input org-picker"+(invalid?" invalid":"")} list={listId} value={text}
+        placeholder={placeholder||"所属を選ぶ（名前の一部を入力）"}
+        title={invalid ? "組織ツリーに無い所属です。候補から選んでください（新しい組織はマスタメンテナンスの「組織」で追加）" : text}
+        onChange={(e)=>{ const t=e.target.value; setText(t); const id=hit(t); lastVal.current=id; onChange(id, t); }}/>
+      <datalist id={listId}>
+        {options.map((o)=><option key={o.id} value={o.path}/>)}
+      </datalist>
+    </span>
+  );
+}
+
+// マスタメンテナンス「組織」タブ：組織ツリーの作成・改称・新設・移動・統合・削除、未紐付けの在職者、表記ゆれの候補、組織改正の履歴
+function OrgTreeEditor({orgs, employees, orgHist, onApply, userEmail}){
+  const idx=useMemo(()=>orgIndex(orgs),[orgs]);
+  const [expanded,setExpanded]=useState({});
+  const [action,setAction]=useState(null); // {type:"rename"|"add"|"move"|"merge", id, value, target}
+  const [membersOpen,setMembersOpen]=useState(null);
+  const [query,setQuery]=useState("");
+  const [showHist,setShowHist]=useState(false);
+  const [msg,setMsg]=useState("");
+  const flash=(t)=>{ setMsg(t); setTimeout(()=>setMsg(""), 5000); };
+
+  const actives=useMemo(()=>(employees||[]).filter((e)=>e.STATUS!=="retired"),[employees]);
+  // 各組織の直属の在職者
+  const membersById=useMemo(()=>{
+    const m={};
+    actives.forEach((e)=>{ if(e.ORG_ID && idx.byId[e.ORG_ID]) (m[e.ORG_ID]=m[e.ORG_ID]||[]).push(e); });
+    Object.values(m).forEach((l)=>l.sort((a,b)=>(a.ID_NAME||"").localeCompare(b.ID_NAME||"","ja")));
+    return m;
+  },[actives, idx]);
+  const totalCount=(id)=>{ let n=0; idx.descendants(id).forEach((x)=>{ n+=(membersById[x]||[]).length; }); return n; };
+  const unlinked=useMemo(()=>unlinkedActiveEmployees(employees, orgs),[employees, orgs]);
+  // 表記ゆれの候補：同じ上位組織の下で、全角・半角や空白の違いを除くと同じ名前の組織
+  const dupGroups=useMemo(()=>{
+    const out=[];
+    Object.keys(idx.children).forEach((pid)=>{
+      const g={};
+      (idx.children[pid]||[]).forEach((id)=>{ const k=normOrgName(idx.byId[id].NAME); (g[k]=g[k]||[]).push(id); });
+      Object.values(g).forEach((ids)=>{ if(ids.length>1) out.push({parent:pid, ids}); });
+    });
+    return out;
+  },[idx]);
+  const orgHistList=useMemo(()=> (orgHist||[]).filter((h)=>h.KIND==="組織").sort((a,b)=>(b.AT||0)-(a.AT||0)),[orgHist]);
+
+  // 変更を確定する：組織ツリーを更新し、在職者の所属名を同期し、履歴を1件残す
+  const commit=(nextOrgs, nextEmps, hist)=>{
+    const synced=syncEmployeeDepts(nextEmps || employees, nextOrgs);
+    const empChanged = nextEmps ? true : synced.changed>0;
+    onApply({orgs:nextOrgs, employees: empChanged ? synced.employees : null, hist: hist ? [hist] : []});
+    return synced.changed;
+  };
+  const run=(fn)=>{ try{ fn(); }catch(e){ window.alert(e.message||String(e)); } };
+
+  const createTree=()=>{
+    const {orgs:built, links}=buildOrgTreeFromEmployees(employees);
+    if(!built.length){ window.alert("所属が入力されている在職者がいないため、組織ツリーを作れません"); return; }
+    if(!window.confirm("今の在職者の所属から、組織ツリーを作ります（"+built.length+"組織・"+Object.keys(links).length+"名を紐付け）。\n作成後、表記ゆれ（例：工事1部／工事１部）があれば「表記ゆれの候補」から統合して整えてください。\nよろしいですか？")) return;
+    const emps=(employees||[]).map((e)=> links[e.ENGCD] ? {...e, ORG_ID:links[e.ENGCD]} : e);
+    commit(built, emps, makeOrgHist({KIND:"組織", ACTION:"作成", DATE:todayYmd(), COUNT:Object.keys(links).length,
+      NOTE:"今の所属から組織ツリーを作成（"+built.length+"組織）"}, userEmail));
+    flash("組織ツリーを作成しました（"+built.length+"組織）");
+  };
+  const linkUnlinked=()=>{
+    const targets=unlinked.filter((e)=>splitDeptPath(e.DEPT).length);
+    if(!targets.length){ window.alert("所属の文字が入っていないため、自動では紐付けられません。技術者在籍・所属管理の編集で所属を選んでください"); return; }
+    let list=[...orgs]; const before=list.length; const links={};
+    targets.forEach((e)=>{ const r=ensureOrgPath(list, e.DEPT); list=r.orgs; links[e.ENGCD]=r.id; });
+    const created=list.length-before;
+    if(!window.confirm(targets.length+"名を、所属の文字のとおりの組織に紐付けます"+(created ? "（ツリーに無い組織 "+created+"件を新しく作ります）" : "")+"。\nよろしいですか？")) return;
+    const emps=(employees||[]).map((e)=> links[e.ENGCD] ? {...e, ORG_ID:links[e.ENGCD]} : e);
+    commit(list, emps, makeOrgHist({KIND:"組織", ACTION:"紐付け", DATE:todayYmd(), COUNT:targets.length,
+      NOTE:"未紐付けの在職者を所属の文字から紐付け"+(created ? "（新しい組織 "+created+"件）" : "")}, userEmail));
+    flash(targets.length+"名を紐付けました");
+  };
+
+  const doRename=(id, name)=>run(()=>{
+    const old=idx.pathText(id);
+    const next=orgOpRename(orgs, id, name);
+    const nidx=orgIndex(next);
+    const n=totalCount(id);
+    commit(next, null, makeOrgHist({KIND:"組織", ACTION:"改称", DATE:todayYmd(), FROM:old, TO:nidx.pathText(id), COUNT:n}, userEmail));
+    setAction(null); flash("「"+old+"」を「"+nidx.pathText(id)+"」に改称しました（在職者 "+n+"名に反映）");
+  });
+  const doAdd=(parent, name)=>run(()=>{
+    const {orgs:next, id}=orgOpAdd(orgs, parent, name);
+    commit(next, null, makeOrgHist({KIND:"組織", ACTION:"新設", DATE:todayYmd(), TO:orgIndex(next).pathText(id)}, userEmail));
+    if(parent) setExpanded((x)=>({...x, [parent]:true}));
+    setAction(null); flash("「"+orgIndex(next).pathText(id)+"」を追加しました");
+  });
+  const doMove=(id, newParent)=>run(()=>{
+    const old=idx.pathText(id);
+    const next=orgOpMove(orgs, id, newParent);
+    const n=totalCount(id);
+    const to=orgIndex(next).pathText(id);
+    commit(next, null, makeOrgHist({KIND:"組織", ACTION:"移動", DATE:todayYmd(), FROM:old, TO:to, COUNT:n}, userEmail));
+    if(newParent) setExpanded((x)=>({...x, [newParent]:true}));
+    setAction(null); flash("「"+old+"」を「"+to+"」に移動しました（在職者 "+n+"名に反映）");
+  });
+  const doMerge=(src, dst)=>run(()=>{
+    if(!dst) throw new Error("統合先を選んでください");
+    const from=idx.pathText(src), to=idx.pathText(dst);
+    const n=totalCount(src);
+    if(!window.confirm("「"+from+"」を「"+to+"」に統合します。\n「"+from+"」の在職者 "+n+"名と下の組織は「"+to+"」に移り、「"+from+"」は無くなります。\nよろしいですか？")) return;
+    const r=orgOpMerge(orgs, employees, src, dst);
+    commit(r.orgs, r.employees, makeOrgHist({KIND:"組織", ACTION:"統合", DATE:todayYmd(), FROM:from, TO:to, COUNT:n}, userEmail));
+    setAction(null); flash("「"+from+"」を「"+to+"」に統合しました（在職者 "+n+"名）");
+  });
+  const doDelete=(id)=>run(()=>{
+    const path=idx.pathText(id);
+    const next=orgOpDelete(orgs, employees, id);
+    const nKids=idx.descendants(id).size-1;
+    if(!window.confirm("「"+path+"」"+(nKids ? "と下の組織 "+nKids+"件" : "")+"を削除します。よろしいですか？")) return;
+    commit(next, null, makeOrgHist({KIND:"組織", ACTION:"削除", DATE:todayYmd(), FROM:path}, userEmail));
+    setAction(null); flash("「"+path+"」を削除しました");
+  });
+
+  // 検索：名前に含む組織と、その上位を表示する
+  const q=query.trim();
+  const visibleSet=useMemo(()=>{
+    if(!q) return null;
+    const s=new Set();
+    (orgs||[]).forEach((o)=>{
+      if(!normOrgName(o.NAME).includes(normOrgName(q))) return;
+      let cur=o; const seen=new Set();
+      while(cur && !seen.has(cur.ORGID)){ seen.add(cur.ORGID); s.add(cur.ORGID); cur=cur.PARENT ? idx.byId[cur.PARENT] : null; }
+    });
+    return s;
+  },[q, orgs, idx]);
+
+  const renderNode=(id, depth)=>{
+    if(visibleSet && !visibleSet.has(id)) return null;
+    const o=idx.byId[id];
+    const kids=idx.children[id]||[];
+    const open = visibleSet ? true : !!expanded[id];
+    const direct=(membersById[id]||[]).length, total=totalCount(id);
+    const act = action && action.id===id ? action : null;
+    return (
+      <div key={id}>
+        <div className="org-row" style={{paddingLeft:8+depth*20}}>
+          <button className="org-toggle" disabled={!kids.length} onClick={()=>setExpanded((x)=>({...x, [id]:!open}))}>
+            {kids.length ? (open ? <Ic.Down/> : <Ic.Right/>) : <span style={{display:"inline-block", width:12}}/>}
+          </button>
+          {act && act.type==="rename" ? (
+            <span className="org-inline">
+              <input className="m-input" autoFocus value={act.value} onChange={(e)=>setAction({...act, value:e.target.value})}
+                onKeyDown={(e)=>{ if(e.key==="Enter") doRename(id, act.value); if(e.key==="Escape") setAction(null); }}/>
+              <button className="btn-outline" onClick={()=>doRename(id, act.value)}>改称する</button>
+              <button className="btn-ghost" onClick={()=>setAction(null)}>取消</button>
+            </span>
+          ) : (
+            <span className="org-name">{o.NAME}</span>
+          )}
+          <button className="org-count" title="直属の在職者（下の組織を含めた人数）。クリックで直属の在職者を表示"
+            onClick={()=>setMembersOpen(membersOpen===id ? null : id)}>
+            {direct}名{total!==direct ? "（計"+total+"名）" : ""}
+          </button>
+          {!act &&
+            <span className="org-actions">
+              <button className="btn-ghost" onClick={()=>setAction({type:"rename", id, value:o.NAME})}>改称</button>
+              <button className="btn-ghost" onClick={()=>setAction({type:"add", id, value:""})}>下に追加</button>
+              <button className="btn-ghost" onClick={()=>setAction({type:"move", id, target:""})}>移動</button>
+              <button className="btn-ghost" onClick={()=>setAction({type:"merge", id, target:""})}>統合</button>
+              <button className="btn-ghost" style={{color:"var(--red)"}} onClick={()=>doDelete(id)}>削除</button>
+            </span>
+          }
+        </div>
+        {act && act.type==="add" &&
+          <div className="org-sub" style={{paddingLeft:40+depth*20}}>
+            「{o.NAME}」の下に追加：
+            <input className="m-input" autoFocus placeholder="組織名" value={act.value} onChange={(e)=>setAction({...act, value:e.target.value})}
+              onKeyDown={(e)=>{ if(e.key==="Enter") doAdd(id, act.value); if(e.key==="Escape") setAction(null); }}/>
+            <button className="btn-outline" onClick={()=>doAdd(id, act.value)}>追加する</button>
+            <button className="btn-ghost" onClick={()=>setAction(null)}>取消</button>
+          </div>
+        }
+        {act && act.type==="move" &&
+          <div className="org-sub" style={{paddingLeft:40+depth*20}}>
+            移動先（この組織の上位にする組織）：
+            <OrgPicker orgs={orgs} value={act.target} excludeIds={idx.descendants(id)} onChange={(v)=>setAction({...act, target:v})} style={{width:340}}/>
+            <button className="btn-outline" disabled={!act.target} onClick={()=>doMove(id, act.target)}>移動する</button>
+            <button className="btn-ghost" onClick={()=>doMove(id, "")} disabled={!o.PARENT}>最上位へ移動</button>
+            <button className="btn-ghost" onClick={()=>setAction(null)}>取消</button>
+          </div>
+        }
+        {act && act.type==="merge" &&
+          <div className="org-sub" style={{paddingLeft:40+depth*20}}>
+            統合先（「{o.NAME}」を吸収する組織）：
+            <OrgPicker orgs={orgs} value={act.target} excludeIds={idx.descendants(id)} onChange={(v)=>setAction({...act, target:v})} style={{width:340}}/>
+            <button className="btn-outline" disabled={!act.target} onClick={()=>doMerge(id, act.target)}>統合する</button>
+            <button className="btn-ghost" onClick={()=>setAction(null)}>取消</button>
+          </div>
+        }
+        {membersOpen===id &&
+          <div className="org-sub org-members" style={{paddingLeft:40+depth*20}}>
+            {direct===0 ? <span className="bid-muted">直属の在職者はいません</span>
+              : (membersById[id]||[]).map((e)=>(<span key={e.ENGCD} className="bid-chip">{e.ID_NAME}{e.POSITION ? "（"+e.POSITION+"）" : ""}</span>))}
+          </div>
+        }
+        {open && kids.map((k)=>renderNode(k, depth+1))}
+      </div>
+    );
+  };
+
+  if(!(orgs||[]).length){
+    const preview=buildOrgTreeFromEmployees(employees);
+    return (
+      <div>
+        <p style={{fontSize:12.5, color:"var(--muted)", margin:"0 0 10px"}}>
+          組織ツリーはまだありません。今の在職者の所属（例：「鉄構本部 製造部 本社工場 機械センター」）は空白で階層が区切られているので、
+          そこから自動で作れます（{preview.orgs.length}組織・{Object.keys(preview.links).length}名を紐付け）。
+          作成後は、組織名を1か所変えるだけで、所属している在職者全員の所属が変わります。
+        </p>
+        <button className="btn-primary" onClick={createTree}><Ic.Plus/> 今の所属から組織ツリーを作成</button>
+        {msg && <div className="storage-warn" style={{marginTop:10}}>{msg}</div>}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <p style={{fontSize:12.5, color:"var(--muted)", margin:"0 0 10px"}}>
+        {orgs.length}組織 ／ 在職者 {actives.length}名（紐付け済み {actives.length-unlinked.length}名・未紐付け {unlinked.length}名）。
+        改称・移動・統合すると、所属している在職者全員の所属が自動で変わります（退職者は最後の所属のまま）。
+      </p>
+      {msg && <div className="storage-warn" style={{marginBottom:10}}>{msg}</div>}
+
+      {dupGroups.length>0 &&
+        <div className="err-box" style={{flexDirection:"column", alignItems:"stretch", marginBottom:10}}>
+          <div><Ic.Warn/> <b>表記ゆれの候補（{dupGroups.length}件）</b>：同じ階層に、全角・半角や空白の違いだけの組織があります。同じ組織なら統合してください。</div>
+          {dupGroups.map((g,gi)=>(
+            <div key={gi} style={{marginTop:6, display:"flex", flexWrap:"wrap", gap:6, alignItems:"center"}}>
+              <span className="bid-muted">{g.parent ? idx.pathText(g.parent)+" の下：" : "最上位："}</span>
+              {g.ids.map((a)=>(
+                <span key={a} style={{display:"inline-flex", gap:4, alignItems:"center"}}>
+                  <span className="bid-chip">{idx.byId[a].NAME}（{totalCount(a)}名）</span>
+                  {g.ids.filter((b)=>b!==a).map((b)=>(
+                    <button key={b} className="btn-ghost" onClick={()=>doMerge(a, b)}>→「{idx.byId[b].NAME}」に統合</button>
+                  ))}
+                </span>
+              ))}
+            </div>
+          ))}
+        </div>
+      }
+
+      {unlinked.length>0 &&
+        <div className="storage-warn" style={{flexDirection:"column", alignItems:"stretch", marginBottom:10}}>
+          <div><Ic.Warn/> <b>組織に紐付いていない在職者（{unlinked.length}名）</b>：所属部での絞り込みや組織改正が反映されません。</div>
+          <div style={{margin:"6px 0", display:"flex", flexWrap:"wrap", gap:4}}>
+            {unlinked.slice(0,40).map((e)=>(<span key={e.ENGCD} className="bid-chip">{e.ID_NAME}：{e.DEPT||"所属なし"}</span>))}
+            {unlinked.length>40 && <span className="bid-muted">ほか{unlinked.length-40}名</span>}
+          </div>
+          <div><button className="btn-outline" onClick={linkUnlinked}>所属の文字のとおりに紐付ける（ツリーに無い組織は作成）</button>
+            <span className="bid-muted" style={{marginLeft:8}}>所属が空の人は、技術者在籍・所属管理の編集で所属を選んでください。</span></div>
+        </div>
+      }
+
+      <div style={{display:"flex", gap:8, alignItems:"center", marginBottom:10, flexWrap:"wrap"}}>
+        <input type="text" className="kw-input" style={{maxWidth:280}} value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="組織名で検索"/>
+        <button className="btn-ghost" onClick={()=>{ const all={}; orgs.forEach((o)=>{ all[o.ORGID]=true; }); setExpanded(all); }}>すべて開く</button>
+        <button className="btn-ghost" onClick={()=>setExpanded({})}>すべて閉じる</button>
+        <button className="btn-outline" onClick={()=>setAction({type:"addTop", id:"", value:""})}><Ic.Plus/> 最上位に組織を追加</button>
+      </div>
+      {action && action.type==="addTop" &&
+        <div className="org-sub" style={{marginBottom:8}}>
+          最上位に追加：
+          <input className="m-input" autoFocus placeholder="組織名" value={action.value} onChange={(e)=>setAction({...action, value:e.target.value})}
+            onKeyDown={(e)=>{ if(e.key==="Enter") doAdd("", action.value); if(e.key==="Escape") setAction(null); }}/>
+          <button className="btn-outline" onClick={()=>doAdd("", action.value)}>追加する</button>
+          <button className="btn-ghost" onClick={()=>setAction(null)}>取消</button>
+        </div>
+      }
+      <div className="org-tree">
+        {(idx.children[""]||[]).map((id)=>renderNode(id, 0))}
+        {visibleSet && visibleSet.size===0 && <div className="empty">「{q}」を含む組織はありません</div>}
+      </div>
+
+      <div style={{marginTop:16}}>
+        <button className="btn-ghost" onClick={()=>setShowHist((v)=>!v)}>
+          {showHist ? <Ic.Down/> : <Ic.Right/>} 組織改正の履歴（{orgHistList.length}件）
+        </button>
+        {showHist &&
+          <table className="bid-pool" style={{maxWidth:1000, marginTop:6}}>
+            <thead><tr><th>実施日</th><th>内容</th><th>変更前</th><th>変更後</th><th>在職者</th><th>入力者</th></tr></thead>
+            <tbody>
+              {orgHistList.map((h)=>(
+                <tr key={h.ID}>
+                  <td>{fmtDate(h.DATE)}</td><td>{h.ACTION}{h.NOTE ? "：" + h.NOTE : ""}</td>
+                  <td>{h.FROM||"-"}</td><td>{h.TO||"-"}</td><td>{h.COUNT ? h.COUNT+"名" : "-"}</td><td className="bid-muted">{h.BY||"-"}</td>
+                </tr>
+              ))}
+              {orgHistList.length===0 && <tr><td colSpan="6" className="bid-muted">まだありません</td></tr>}
+            </tbody>
+          </table>
+        }
+      </div>
+    </div>
+  );
+}
+
+function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLicenses, onGoToPersonnel, onRenameEmployee, onDeleteEmployee, countEngcdUsage, orgs, orgHist, onSaveWithHistory, userEmail}){
   const [query,setQuery]=useState("");
   const [editingCode,setEditingCode]=useState(null);
   const [editDraft,setEditDraft]=useState({});
   const [showAdd,setShowAdd]=useState(false);
-  const [newEmp,setNewEmp]=useState({ENGCD:"",COMPCD:"",ID_NAME:"",GENDER:""});
+  const [newEmp,setNewEmp]=useState({ENGCD:"",COMPCD:"",ID_NAME:"",GENDER:"",ORG_ID:""});
   const [formError,setFormError]=useState("");
   const [showImport,setShowImport]=useState(false);
   const [importPreview,setImportPreview]=useState(null);
@@ -3833,6 +4332,29 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
   // 社員番号の変更（詳細情報パネル内）。入力中の新番号・切り替え日とエラー
   const [empNoDraft,setEmpNoDraft]=useState({no:"", from:""});
   const [empNoError,setEmpNoError]=useState("");
+  // 組織ツリー（マスタメンテナンスの「組織」）。あるときは、所属を文字ではなくツリーから選ぶ
+  const orgList=orgs||[];
+  const useOrg=orgList.length>0;
+  const orgIdx=useMemo(()=>orgIndex(orgList),[orgs]);
+  // 異動の一括入力
+  const [showTransfer,setShowTransfer]=useState(false);
+  const [trDate,setTrDate]=useState("");
+  const [trRows,setTrRows]=useState([]);
+  const [trCommonOrg,setTrCommonOrg]=useState("");
+  const [trConfirm,setTrConfirm]=useState(null);
+  // 一覧からまとめて選ぶ
+  const [selectMode,setSelectMode]=useState(false);
+  const [selectedEngcds,setSelectedEngcds]=useState({});
+  const histByEngcd=useMemo(()=>{
+    const m={};
+    (orgHist||[]).forEach((h)=>{ if(h.KIND==="異動" && h.ENGCD) (m[h.ENGCD]=m[h.ENGCD]||[]).push(h); });
+    Object.values(m).forEach((l)=>l.sort((a,b)=> String(b.DATE||"").localeCompare(String(a.DATE||"")) || (b.AT||0)-(a.AT||0)));
+    return m;
+  },[orgHist]);
+  const saveWithHist=(records, hist)=>{
+    if(onSaveWithHistory) onSaveWithHistory(records, hist||[]);
+    else onSave(records);
+  };
 
   // 詳細情報の項目定義（保存キーはemployeeレコードに直接持たせる）
   // 建設業区分・勤務地・雇用区分名はプルダウンで選ぶ（選択肢は固定）
@@ -3942,6 +4464,10 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       EMPNO:currentEmpNo(emp), // 一覧に表示している社員番号（誤りの修正用）
       ID_NAME:emp.ID_NAME||"", COMPCD:emp.COMPCD||"", GENDER:emp.GENDER||"", OFFICE_TECH:emp.OFFICE_TECH||"",
       DEPT_TEXT:[emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ "),
+      // 組織ツリーがある場合（在職者）：所属はツリーから選び、役職は別の欄で編集する
+      ORG_ID:(emp.ORG_ID && orgIdx.byId[emp.ORG_ID]) ? emp.ORG_ID : "",
+      ORG_TOUCHED:false,
+      POSITION:emp.POSITION||"",
     });
   };
   const cancelEdit=()=>{ setEditingCode(null); setEditDraft({}); };
@@ -3951,10 +4477,29 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
   //  ・番号の変更履歴がある社員：現在の社員番号（EMP_NO と履歴の最後の番号）だけを訂正する。ENGCDは変えない。
   const saveEdit=(engcd)=>{
     const emp=employees.find((e)=>e.ENGCD===engcd);
-    const parts=(editDraft.DEPT_TEXT||"").split("／");
-    const dept=(parts[0]||"").trim();
-    const position=parts.length>1 ? parts.slice(1).join("／").trim() : "";
-    const patch={ID_NAME:editDraft.ID_NAME, COMPCD:editDraft.COMPCD, GENDER:editDraft.GENDER, OFFICE_TECH:editDraft.OFFICE_TECH, DEPT:dept, POSITION:position};
+    let dept, position, orgPatch={};
+    const orgMode = useOrg && emp && emp.STATUS!=="retired";
+    if(orgMode){
+      // 所属をツリーから選ぶ。所属欄に触っていなければ今の所属のまま（未紐付けの人の所属の文字を消さないため）
+      if(editDraft.ORG_TOUCHED){
+        if(editDraft.ORG_TEXT && !editDraft.ORG_ID){ window.alert("所属は候補（組織ツリー）から選んでください。新しい組織は、マスタメンテナンスの「組織」で追加できます。"); return; }
+        dept = editDraft.ORG_ID ? orgIdx.pathText(editDraft.ORG_ID) : "";
+        orgPatch={ORG_ID:editDraft.ORG_ID||""};
+      } else {
+        dept = emp.DEPT||"";
+      }
+      position=String(editDraft.POSITION||"").trim();
+    } else {
+      const parts=(editDraft.DEPT_TEXT||"").split("／");
+      dept=(parts[0]||"").trim();
+      position=parts.length>1 ? parts.slice(1).join("／").trim() : "";
+    }
+    const patch={ID_NAME:editDraft.ID_NAME, COMPCD:editDraft.COMPCD, GENDER:editDraft.GENDER, OFFICE_TECH:editDraft.OFFICE_TECH, DEPT:dept, POSITION:position, ...orgPatch};
+    // 在職者の所属・役職が変わったら、異動履歴に残す（発令日は入力した日）
+    const histFor=(code)=> (emp && emp.STATUS!=="retired" && ((emp.DEPT||"")!==dept || (emp.POSITION||"")!==position))
+      ? [makeOrgHist({KIND:"異動", ACTION:"個別編集", DATE:todayYmd(), ENGCD:code, NAME:editDraft.ID_NAME||emp.ID_NAME||"",
+          FROM:emp.DEPT||"", TO:dept, POS_FROM:emp.POSITION||"", POS_TO:position}, userEmail)]
+      : [];
     const curNo=currentEmpNo(emp);
     const newNo=String(editDraft.EMPNO||"").trim().replace(/[０-９]/g,(c)=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
     if(emp && newNo && normEmpNo(newNo)!==normEmpNo(curNo)){
@@ -3968,17 +4513,17 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       if(hist.length>0){
         if(!window.confirm("現在の社員番号を "+curNo+" から "+padEmpNo(newNo)+" に修正します（番号の変更履歴の「現在」の番号を書き換えます。技術者コード "+engcd+" は変わりません）。\nよろしいですか？")) return;
         const nh=hist.map((h,i)=> i===hist.length-1 ? {...h, no:padEmpNo(newNo)} : h);
-        onSave(employees.map((e)=> e.ENGCD===engcd ? {...e, ...patch, EMP_NO:padEmpNo(newNo), EMP_NO_HISTORY:nh} : e));
+        saveWithHist(employees.map((e)=> e.ENGCD===engcd ? {...e, ...patch, EMP_NO:padEmpNo(newNo), EMP_NO_HISTORY:nh} : e), histFor(engcd));
       } else {
         const u=countEngcdUsage ? countEngcdUsage(engcd) : null;
         const usageMsg = u ? ("\n\n次のデータの番号もあわせて "+newNo+" に付け替えます：\n・工事の技術者情報 "+u.eng+"件\n・保有資格 "+u.englicense+"件\n・資格詳細 "+u.enginfo+"件\n・実績確認（有/無） "+u.verified+"件") : "";
         if(!window.confirm("社員番号を "+engcd+" から "+newNo+" に修正します。"+usageMsg
           +"\n\n※役員昇格などで番号が変わった場合は、修正ではなく「詳細」の「社員番号の変更」で登録してください。"
           +"\n※保存済みの配置検討リスト・まとめ資料は保存時点の内容のままで、付け替わりません。\nよろしいですか？")) return;
-        onRenameEmployee(engcd, newNo, {...patch, EMP_NO:"", EMP_NO_HISTORY:[]});
+        onRenameEmployee(engcd, newNo, {...patch, EMP_NO:"", EMP_NO_HISTORY:[]}, histFor(newNo));
       }
     } else {
-      onSave(employees.map((e)=> e.ENGCD===engcd ? {...e, ...patch} : e));
+      saveWithHist(employees.map((e)=> e.ENGCD===engcd ? {...e, ...patch} : e), histFor(engcd));
     }
     setEditingCode(null);
   };
@@ -4013,7 +4558,17 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     onSave(employees.map((e)=> e.ENGCD===engcd ? {...e, RETIRE_DATE:v} : e));
   };
   const toggleStatus=(emp)=>{
-    const next=employees.map((e)=> e.ENGCD===emp.ENGCD ? {...e, STATUS: e.STATUS==="retired" ? "active" : "retired"} : e);
+    const next=employees.map((e)=>{
+      if(e.ENGCD!==emp.ENGCD) return e;
+      if(e.STATUS!=="retired") return {...e, STATUS:"retired"}; // 退職：最後の所属の文字をそのまま残す
+      // 在職に戻す：組織ツリーがあれば紐付け直す（組織が残っていればその今の名前に、無ければ所属の文字と同じ組織を探す）
+      const out={...e, STATUS:"active"};
+      if(useOrg){
+        const id=(e.ORG_ID && orgIdx.byId[e.ORG_ID]) ? e.ORG_ID : orgIdx.findByPathText(e.DEPT);
+        if(id){ out.ORG_ID=id; out.DEPT=orgIdx.pathText(id); }
+      }
+      return out;
+    });
     onSave(next);
   };
   const addEmployee=()=>{
@@ -4024,8 +4579,9 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       if(owner){ setFormError("その番号は"+(owner.ID_NAME||"")+"さん（技術者コード"+owner.ENGCD+"）の社員番号として使われています"); return; } }
     if(!newEmp.ID_NAME.trim()){ setFormError("氏名を入力してください"); return; }
     const rec={ENGCD:code, COMPCD:newEmp.COMPCD.trim(), ID_NAME:newEmp.ID_NAME.trim(), ID_SEI:"", ID_MEI:"", GENDER:newEmp.GENDER||"", STATUS:"active"};
+    if(useOrg && newEmp.ORG_ID){ rec.ORG_ID=newEmp.ORG_ID; rec.DEPT=orgIdx.pathText(newEmp.ORG_ID); }
     onSave([...employees, rec]);
-    setNewEmp({ENGCD:"",COMPCD:"",ID_NAME:"",GENDER:""});
+    setNewEmp({ENGCD:"",COMPCD:"",ID_NAME:"",GENDER:"",ORG_ID:""});
     setShowAdd(false);
     setFormError("");
   };
@@ -4147,16 +4703,82 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       const nos=[currentEmpNo(e), ...allEmpNos(e)].map(normEmpNo);
       const key=nos.find((n)=> importPreview.deptPosMap[n]);
       const dp=key ? importPreview.deptPosMap[key] : null;
-      return {
+      const out={
         ...e,
         STATUS: isActive ? "active" : "retired",
         DEPT: dp && dp.dept!==undefined ? dp.dept : e.DEPT,
         POSITION: dp && dp.position!==undefined ? dp.position : e.POSITION,
       };
+      // 組織ツリーがある場合：リストの部署の文字と同じ組織に紐付け直す（ツリーに無ければ未紐付けにして、「組織」タブで確認できるようにする）
+      if(useOrg && dp && dp.dept!==undefined && isActive){
+        const id=orgIdx.findByPathText(dp.dept);
+        out.ORG_ID=id||"";
+        if(id) out.DEPT=orgIdx.pathText(id);
+      }
+      return out;
     });
     onSave(next);
     setImportPreview(null);
     setShowImport(false);
+  };
+
+  /* ---- 異動の一括入力 ---- */
+  const newTrRow=(init)=>({key:Math.random().toString(36).slice(2,9), who:"", orgId:"", pos:"", posEdited:false, ...(init||{})});
+  const activeByEngcd=useMemo(()=>{ const m={}; employees.forEach((e)=>{ m[e.ENGCD]=e; }); return m; },[employees]);
+  // 社員番号（技術者コード・現在・過去の番号）または氏名から社員を探す
+  const resolveWho=(who)=>{
+    const s=String(who||"").normalize("NFKC").trim();
+    if(!s) return null;
+    if(/^\d+$/.test(s)) return employees.find((e)=>empHasNo(e, s)) || null;
+    const activeMap={}; employees.forEach((e)=>{ if(e.STATUS!=="retired") activeMap[e.ENGCD]=e; });
+    return findEmployeeByName(activeMap, s) || findEmployeeByName(activeByEngcd, s);
+  };
+  const ymdInput=(d)=> d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8);
+  const openTransfer=(emps)=>{
+    const rows=(emps&&emps.length) ? emps.map((e)=>newTrRow({who:currentEmpNo(e), pos:e.POSITION||""})) : [];
+    while(rows.length<5) rows.push(newTrRow());
+    setTrRows(rows); setTrDate(ymdInput(todayYmd())); setTrCommonOrg(""); setTrConfirm(null); setShowTransfer(true);
+  };
+  const updTr=(key, patch)=>setTrRows((rows)=>rows.map((r)=> r.key===key ? {...r, ...patch} : r));
+  const onTrWho=(key, who)=>{
+    const emp=resolveWho(who);
+    setTrRows((rows)=>rows.map((r)=> r.key!==key ? r : {...r, who, pos: (!r.posEdited && emp) ? (emp.POSITION||"") : r.pos}));
+  };
+  const buildTrConfirm=()=>{
+    const date=String(trDate||"").replace(/-/g,"");
+    const items=[]; const seen={};
+    trRows.forEach((r)=>{
+      if(!String(r.who||"").trim()) return;
+      const emp=resolveWho(r.who);
+      const it={key:r.key, who:r.who, emp, orgId:r.orgId, pos:String(r.pos||"").trim(), error:"", noChange:false};
+      if(!emp) it.error="社員が見つかりません";
+      else if(emp.STATUS==="retired") it.error="退職者です";
+      else if(seen[emp.ENGCD]) it.error="同じ人が2回入っています";
+      else if(!r.orgId) it.error="新しい所属を候補から選んでください";
+      if(emp) seen[emp.ENGCD]=true;
+      if(!it.error){
+        it.toPath=orgIdx.pathText(r.orgId);
+        it.noChange = it.toPath===(emp.DEPT||"") && r.orgId===(emp.ORG_ID||"") && it.pos===(emp.POSITION||"");
+      }
+      items.push(it);
+    });
+    if(!items.length){ window.alert("異動する人を入力してください"); return; }
+    if(!/^\d{8}$/.test(date)){ window.alert("発令日を入力してください"); return; }
+    setTrConfirm({date, items});
+  };
+  const applyTransfer=()=>{
+    if(!trConfirm) return;
+    const ok=trConfirm.items.filter((it)=>!it.error && !it.noChange);
+    if(!ok.length){ window.alert("反映する異動がありません"); return; }
+    const byEng={}; ok.forEach((it)=>{ byEng[it.emp.ENGCD]=it; });
+    const hist=ok.map((it)=>makeOrgHist({KIND:"異動", ACTION:"一括入力", DATE:trConfirm.date, ENGCD:it.emp.ENGCD, NAME:it.emp.ID_NAME||"",
+      FROM:it.emp.DEPT||"", TO:it.toPath, POS_FROM:it.emp.POSITION||"", POS_TO:it.pos}, userEmail));
+    const next=employees.map((e)=>{
+      const it=byEng[e.ENGCD];
+      return it ? {...e, ORG_ID:it.orgId, DEPT:it.toPath, POSITION:it.pos, HR_DATE:trConfirm.date} : e;
+    });
+    saveWithHist(next, hist);
+    setShowTransfer(false); setTrConfirm(null); setSelectedEngcds({}); setSelectMode(false);
   };
 
   return (
@@ -4166,7 +4788,12 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
           <h2>技術者在籍・所属管理</h2>
           <p className="sub">{employees.length}名登録中（在職 {activeCount}名 ／ 退職 {retiredCount}名）</p>
         </div>
-        <div style={{display:"flex", gap:8}}>
+        <div style={{display:"flex", gap:8, flexWrap:"wrap"}}>
+          <button className="btn-outline" disabled={!useOrg}
+            title={useOrg ? "印刷された異動リストを見ながら、複数人の異動をまとめて入力します" : "先にマスタメンテナンスの「組織」で組織ツリーを作成してください"}
+            onClick={()=>{ if(showTransfer) setShowTransfer(false); else openTransfer([]); }}>
+            <Ic.Edit/> 異動を入力
+          </button>
           <button className="btn-outline" onClick={()=>{ setShowImport((v)=>!v); setImportError(""); setImportPreview(null); }}>
             <Ic.Upload/> 在籍社員リストを取り込む
           </button>
@@ -4244,15 +4871,103 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
             <option value="男性">男性</option>
             <option value="女性">女性</option>
           </select>
-          <input type="text" placeholder="所属コード（任意）" value={newEmp.COMPCD}
-            onChange={(e)=>setNewEmp({...newEmp, COMPCD:e.target.value})}/>
+          {useOrg
+            ? <OrgPicker orgs={orgList} value={newEmp.ORG_ID} onChange={(v)=>setNewEmp({...newEmp, ORG_ID:v})} placeholder="所属（任意・名前の一部を入力）" style={{width:300}}/>
+            : <input type="text" placeholder="所属コード（任意）" value={newEmp.COMPCD}
+                onChange={(e)=>setNewEmp({...newEmp, COMPCD:e.target.value})}/>}
           <button className="btn-primary" onClick={addEmployee}>登録する</button>
           {formError && <span className="m-form-err">{formError}</span>}
         </div>
       }
 
-      <input type="text" className="kw-input" style={{marginTop:14, marginBottom:12, maxWidth:320}}
-        value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="氏名・社員番号で検索"/>
+      {showTransfer &&
+        <div className="tr-panel">
+          <div className="tr-hd">
+            <b>異動の一括入力</b>
+            <span className="bid-muted">社員番号（または氏名）を入れると、氏名と今の所属が出ます。新しい所属は候補から選びます。役職は今の役職が入るので、変わる場合だけ直してください。</span>
+          </div>
+          {!trConfirm ? (
+            <React.Fragment>
+              <div className="tr-top">
+                <label>発令日 <input type="date" value={trDate} onChange={(e)=>setTrDate(e.target.value)}/></label>
+                <span className="tr-common">
+                  全員の新しい所属を一括で設定：
+                  <OrgPicker orgs={orgList} value={trCommonOrg} onChange={(v)=>setTrCommonOrg(v)} style={{width:320}}/>
+                  <button className="btn-ghost" disabled={!trCommonOrg} onClick={()=>setTrRows((rows)=>rows.map((r)=>({...r, orgId:trCommonOrg})))}>全行に設定</button>
+                </span>
+              </div>
+              <div className="tr-grid tr-grid-head"><span>社員番号・氏名</span><span>氏名 ／ 今の所属</span><span>新しい所属</span><span>役職</span><span></span></div>
+              {trRows.map((r)=>{
+                const emp=resolveWho(r.who);
+                return (
+                  <div key={r.key} className="tr-grid">
+                    <input className="m-input" value={r.who} placeholder="例：512361" onChange={(e)=>onTrWho(r.key, e.target.value)}/>
+                    <span className="tr-cur">
+                      {!String(r.who||"").trim() ? <span className="bid-muted">-</span>
+                        : !emp ? <span style={{color:"var(--red)"}}>見つかりません</span>
+                        : <React.Fragment><b>{emp.ID_NAME}</b>{emp.STATUS==="retired" && <span style={{color:"var(--red)"}}>（退職）</span>}<span className="bid-muted">　{[emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ")||"所属なし"}</span></React.Fragment>}
+                    </span>
+                    <OrgPicker orgs={orgList} value={r.orgId} onChange={(v)=>updTr(r.key, {orgId:v})}/>
+                    <input className="m-input" value={r.pos} placeholder="役職（任意）" onChange={(e)=>updTr(r.key, {pos:e.target.value, posEdited:true})}/>
+                    <button className="btn-ghost" title="この行を消す" onClick={()=>setTrRows((rows)=>rows.filter((x)=>x.key!==r.key))}><Ic.X size={11}/></button>
+                  </div>
+                );
+              })}
+              <div className="bid-actions">
+                <button className="btn-ghost" onClick={()=>setTrRows((rows)=>[...rows, newTrRow(), newTrRow(), newTrRow(), newTrRow(), newTrRow()])}><Ic.Plus/> 5行追加</button>
+                <button className="btn-primary" onClick={buildTrConfirm}>確認へ</button>
+                <button className="btn-ghost" onClick={()=>setShowTransfer(false)}>閉じる</button>
+              </div>
+            </React.Fragment>
+          ) : (
+            <React.Fragment>
+              <p style={{fontSize:12.5, margin:"4px 0 8px"}}>発令日 <b>{fmtDate(trConfirm.date)}</b> で、次の内容を反映します。</p>
+              <table className="bid-pool" style={{maxWidth:"100%"}}>
+                <thead><tr><th>社員</th><th>今の所属 ／ 役職</th><th></th><th>新しい所属 ／ 役職</th><th>状態</th></tr></thead>
+                <tbody>
+                  {trConfirm.items.map((it)=>(
+                    <tr key={it.key} className={it.error||it.noChange ? "busy" : ""}>
+                      <td>{it.emp ? it.emp.ID_NAME+"（"+currentEmpNo(it.emp)+"）" : it.who}</td>
+                      <td>{it.emp ? [it.emp.DEPT, it.emp.POSITION].filter(Boolean).join(" ／ ")||"-" : "-"}</td>
+                      <td>→</td>
+                      <td>{it.error ? "-" : [it.toPath, it.pos].filter(Boolean).join(" ／ ")}</td>
+                      <td style={{color: it.error ? "var(--red)" : undefined}}>{it.error || (it.noChange ? "変更なし（反映しません）" : "反映します")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {trConfirm.items.some((it)=>it.error) &&
+                <div className="m-form-err" style={{marginTop:6}}>エラーの行があります。「入力に戻る」で直してください（エラーの行は反映されません）。</div>}
+              <div className="bid-actions">
+                <button className="btn-primary" onClick={applyTransfer}
+                  disabled={!trConfirm.items.some((it)=>!it.error && !it.noChange)}>
+                  {trConfirm.items.filter((it)=>!it.error && !it.noChange).length}名の異動を反映する
+                </button>
+                <button className="btn-ghost" onClick={()=>setTrConfirm(null)}>入力に戻る</button>
+              </div>
+            </React.Fragment>
+          )}
+        </div>
+      }
+
+      <div style={{display:"flex", gap:10, alignItems:"center", flexWrap:"wrap", marginTop:14, marginBottom:12}}>
+        <input type="text" className="kw-input" style={{maxWidth:320}}
+          value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="氏名・社員番号で検索"/>
+        {useOrg &&
+          <label className="chk-inline" style={{width:"fit-content"}} title="在職者にチェックを付けて、まとめて異動を入力します">
+            <input type="checkbox" checked={selectMode} onChange={(e)=>{ setSelectMode(e.target.checked); if(!e.target.checked) setSelectedEngcds({}); }}/>
+            <span style={{fontSize:12.5}}>まとめて選ぶ</span>
+          </label>
+        }
+        {selectMode &&
+          <span style={{display:"inline-flex", gap:8, alignItems:"center"}}>
+            <b style={{fontSize:12.5}}>{Object.keys(selectedEngcds).length}名を選択中</b>
+            <button className="btn-outline" disabled={!Object.keys(selectedEngcds).length}
+              onClick={()=>{ openTransfer(employees.filter((e)=>selectedEngcds[e.ENGCD])); window.scrollTo && window.scrollTo(0,0); }}>選んだ人の異動を入力</button>
+            <button className="btn-ghost" onClick={()=>setSelectedEngcds({})}>選択を解除</button>
+          </span>
+        }
+      </div>
 
       {(()=>{
         const renderRow=(emp)=>{
@@ -4296,9 +5011,19 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                   </select>
                   <input className="m-input" value={editDraft.ID_NAME}
                     onChange={(e)=>setEditDraft({...editDraft, ID_NAME:e.target.value})}/>
+                  {(useOrg && !retired) ? (
+                    <span style={{display:"flex", gap:6, minWidth:0}}>
+                      <OrgPicker orgs={orgList} value={editDraft.ORG_ID}
+                        placeholder={(!editDraft.ORG_ID && emp.DEPT) ? ("未紐付け：「"+emp.DEPT+"」（変える場合は選ぶ）") : "所属を選ぶ"}
+                        onChange={(v,t)=>setEditDraft({...editDraft, ORG_ID:v, ORG_TEXT:t, ORG_TOUCHED:true})} style={{flex:"1 1 auto"}}/>
+                      <input className="m-input" style={{width:110, flex:"0 0 110px"}} value={editDraft.POSITION||""} placeholder="役職"
+                        onChange={(e)=>setEditDraft({...editDraft, POSITION:e.target.value})}/>
+                    </span>
+                  ) : (
                   <input className="m-input" value={editDraft.DEPT_TEXT}
                     placeholder="所属（例: ○○本部 ○○部 ／ 役職）"
                     onChange={(e)=>setEditDraft({...editDraft, DEPT_TEXT:e.target.value})}/>
+                  )}
                   <span className="m-office">
                     <input type="checkbox" checked={!!editDraft.OFFICE_TECH}
                       onChange={(e)=>setEditDraft({...editDraft, OFFICE_TECH:e.target.checked ? "1" : ""})}
@@ -4316,7 +5041,12 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
               ) : (
                 <React.Fragment>
                   <span className="m-gender">{emp.GENDER || "-"}</span>
-                  <span className="m-name">{emp.ID_NAME}</span>
+                  <span className="m-name">
+                    {selectMode && !retired &&
+                      <input type="checkbox" style={{marginRight:6}} checked={!!selectedEngcds[emp.ENGCD]}
+                        onChange={(e)=>setSelectedEngcds((m)=>{ const n={...m}; if(e.target.checked) n[emp.ENGCD]=true; else delete n[emp.ENGCD]; return n; })}/>}
+                    {emp.ID_NAME}
+                  </span>
                   <span className="m-comp" title={(emp.DEPT || emp.POSITION) ? [emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ") : (emp.COMPCD || "")}>
                     {(emp.DEPT || emp.POSITION)
                       ? [emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ")
@@ -4419,6 +5149,29 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                     <button className="btn-outline" onClick={()=>addEmpNo(emp)}><Ic.Plus/> 番号の変更を追加</button>
                   </div>
                   {empNoError && <div className="m-form-err" style={{marginTop:6}}>{empNoError}</div>}
+                </div>
+                <div className="m-empno">
+                  <div className="m-empno-hd">
+                    異動履歴
+                    <span className="m-empno-note">異動の一括入力や、所属・役職の編集で自動で記録されます（組織の改称などは、マスタメンテナンス「組織」の「組織改正の履歴」に記録）。</span>
+                  </div>
+                  {(histByEngcd[emp.ENGCD]||[]).length>0 ? (
+                    <table className="m-empno-table">
+                      <thead><tr><th>発令日</th><th>所属</th><th>役職</th><th>入力</th></tr></thead>
+                      <tbody>
+                        {(histByEngcd[emp.ENGCD]||[]).map((h)=>(
+                          <tr key={h.ID}>
+                            <td style={{whiteSpace:"nowrap"}}>{fmtDate(h.DATE)}</td>
+                            <td>{(h.FROM||"-")===(h.TO||"-") ? (h.TO||"-") : (h.FROM||"（なし）")+" → "+(h.TO||"（なし）")}</td>
+                            <td>{(h.POS_FROM||"")===(h.POS_TO||"") ? (h.POS_TO||"-") : (h.POS_FROM||"（なし）")+" → "+(h.POS_TO||"（なし）")}</td>
+                            <td className="bid-muted">{h.ACTION}{h.BY ? "・"+h.BY : ""}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="m-empno-none">記録はまだありません</div>
+                  )}
                 </div>
                 <div className="m-detail-actions">
                   <button className="btn-primary" onClick={()=>saveDetail(emp.ENGCD)}>保存</button>
@@ -5901,7 +6654,7 @@ function LoginUsageModal({onClose, employees}){
   );
 }
 
-function MasterMaintenance({literals, onSaveLiterals, employees, licenses, engLicenses, onSaveLicenses}){
+function MasterMaintenance({literals, onSaveLiterals, employees, licenses, engLicenses, onSaveLicenses, orgs, orgHist, onApplyOrg, userEmail}){
   const [activeMaster,setActiveMaster]=useState("SHRU"); // "SHRU"=種別（コードマスタ）／"LIC"=資格（資格マスタ）
   const [query,setQuery]=useState("");
   const [editingCode,setEditingCode]=useState(null);
@@ -5916,7 +6669,10 @@ function MasterMaintenance({literals, onSaveLiterals, employees, licenses, engLi
     {type:"SHRU", label:"種別"},
     // 資格：技術者在籍・所属管理の「資格を選択して追加...」プルダウンに出る一覧（資格マスタ datasets.licenses）
     {type:"LIC", label:"資格"},
+    // 組織：組織ツリー（改称・移動・統合すると、所属している在職者全員の所属が変わる）
+    {type:"ORG", label:"組織"},
   ];
+  const isOrg = activeMaster==="ORG";
   const isLic = activeMaster==="LIC";
 
   // 資格ごとの保有登録人数（削除時の注意表示・一覧表示用）
@@ -5998,18 +6754,19 @@ function MasterMaintenance({literals, onSaveLiterals, employees, licenses, engLi
       <div className="res-hd">
         <div>
           <h2>マスタメンテナンス</h2>
-          <p className="sub">{rows.length}件登録中</p>
+          <p className="sub">{isOrg ? ((orgs||[]).length+"組織") : (rows.length+"件登録中")}</p>
         </div>
         <div style={{display:"flex", gap:8}}>
           <button className="btn-outline" onClick={()=>setShowLoginUsage(true)}>
             <Ic.Chart/> ログイン・利用状況
           </button>
+          {!isOrg &&
           <button className="btn-outline" onClick={()=>{
             if(!showAdd && isLic && !newCode) setNewCode(nextLicCode());
             setShowAdd((v)=>!v); setFormError("");
           }}>
             <Ic.Plus/> 新規{MASTERS.find((m)=>m.type===activeMaster).label}を登録
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -6024,6 +6781,9 @@ function MasterMaintenance({literals, onSaveLiterals, employees, licenses, engLi
         ))}
       </div>
 
+      {isOrg ? (
+        <OrgTreeEditor orgs={orgs||[]} employees={employees||[]} orgHist={orgHist||[]} onApply={onApplyOrg} userEmail={userEmail}/>
+      ) : (<React.Fragment>
       {showAdd &&
         <div className="master-add-form">
           <input type="text" placeholder="コード（数字）" value={newCode} onChange={(e)=>setNewCode(e.target.value)}/>
@@ -6072,6 +6832,7 @@ function MasterMaintenance({literals, onSaveLiterals, employees, licenses, engLi
         })}
         {rows.length===0 && <div className="empty">該当する{MASTERS.find((m)=>m.type===activeMaster).label}がありません</div>}
       </div>
+      </React.Fragment>)}
     </div>
   );
 }
@@ -7008,7 +7769,19 @@ function App(){
   },[datasets.licenses]);
 
   const licenseOptions=REQUIRED_QUAL_DEFS.map((d)=>({code:d.name, name:d.name}));
-  const deptOptions=[...DEPT_CATEGORIES, "その他"].map((d)=>({code:d, name:d}));
+  // 所属部：組織ツリーがあればツリーの組織（フルパス）から選ぶ。無ければ従来の固定の区分。
+  const orgIdxApp=useMemo(()=>orgIndex(datasets.org?.records||[]),[datasets.org]);
+  const deptOptions = orgIdxApp.ordered.length
+    ? orgIdxApp.ordered.map((o)=>({code:o.path, name:o.path}))
+    : [...DEPT_CATEGORIES, "その他"].map((d)=>({code:d, name:d}));
+  // 選んだ組織の配下（下の組織を含む）に所属しているか。組織ツリーに無い値（以前に保存した検討リストの区分など）は従来の判定。
+  const deptSelMatches=(deptText, sel)=>{
+    if(orgIdxApp.findByPathText(sel)){
+      const a=splitDeptPath(deptText), b=splitDeptPath(sel);
+      return b.length>0 && b.every((t,i)=>a[i]===t);
+    }
+    return deptCategoryMatches(deptText, sel);
+  };
 
   const employeeOptions=useMemo(()=>{
     return Object.values(employeeMap)
@@ -7280,7 +8053,7 @@ function App(){
 
       if(selectedDept.length){
         const emp=employeeMap[engRow.ENGCD];
-        const matched=selectedDept.some((cat)=> deptCategoryMatches(emp && emp.DEPT, cat));
+        const matched=selectedDept.some((cat)=> deptSelMatches(emp && emp.DEPT, cat));
         if(!matched) return;
       }
 
@@ -7469,7 +8242,7 @@ function App(){
         }
         if(femaleOnlyF && (!emp || emp.GENDER!=="女性")) return;
         if(selectedDept.length){
-          const matched=selectedDept.some((cat)=> deptCategoryMatches(emp && emp.DEPT, cat));
+          const matched=selectedDept.some((cat)=> deptSelMatches(emp && emp.DEPT, cat));
           if(!matched) return;
         }
         if(selectedLicenses.length){
@@ -8219,13 +8992,22 @@ function App(){
             persist(next);
           }}
           onGoToPersonnel={goToPersonnel}
+          orgs={datasets.org?.records || []}
+          orgHist={datasets.orghist?.records || []}
+          userEmail={(authUser && authUser.email) || ""}
+          onSaveWithHistory={(records, hist)=>{
+            // 社員データと異動履歴を1回の保存でまとめて反映する
+            const next={...datasets, employee:{records, filename: datasets.employee?.filename || "手動編集"}};
+            if(hist && hist.length) next.orghist={records:[...(datasets.orghist?.records||[]), ...hist], filename:"手動編集"};
+            persist(next);
+          }}
           countEngcdUsage={(code)=>({
             eng: (datasets.eng?.records||[]).filter((r)=>r.ENGCD===code).length,
             englicense: (datasets.englicense?.records||[]).filter((r)=>r.ENGCD===code).length,
             enginfo: (datasets.enginfo?.records||[]).filter((r)=>r.ENGCD===code).length,
             verified: (datasets.verified?.records||[]).filter((r)=>r.ENGCD===code).length,
           })}
-          onRenameEmployee={(oldCode, newCode, patch)=>{
+          onRenameEmployee={(oldCode, newCode, patch, hist)=>{
             // 技術者コード（ENGCD）の付け替え：社員データと、ENGCDで紐付く関連データをまとめて付け替えて1回で保存する
             const swap=(type)=> datasets[type]
               ? {...datasets[type], records: datasets[type].records.map((r)=> r.ENGCD===oldCode ? {...r, ENGCD:newCode} : r)}
@@ -8233,7 +9015,9 @@ function App(){
             const next={...datasets,
               employee:{...(datasets.employee||{}), records:(datasets.employee?.records||[]).map((e)=> e.ENGCD===oldCode ? {...e, ...patch, ENGCD:newCode} : e), filename: datasets.employee?.filename || "手動編集"},
               eng: swap("eng"), englicense: swap("englicense"), enginfo: swap("enginfo"), verified: swap("verified"),
+              orghist: swap("orghist"),
             };
+            if(hist && hist.length) next.orghist={records:[...((next.orghist && next.orghist.records)||[]), ...hist], filename:"手動編集"};
             FS_TYPES.forEach((t)=>{ if(next[t]===undefined) delete next[t]; });
             persist(next);
           }}
@@ -8245,7 +9029,7 @@ function App(){
               : datasets[type];
             const next={...datasets,
               employee:{...(datasets.employee||{}), records:(datasets.employee?.records||[]).filter((e)=> e.ENGCD!==code)},
-              englicense: drop("englicense"), enginfo: drop("enginfo"), verified: drop("verified"),
+              englicense: drop("englicense"), enginfo: drop("enginfo"), verified: drop("verified"), orghist: drop("orghist"),
             };
             FS_TYPES.forEach((t)=>{ if(next[t]===undefined) delete next[t]; });
             persist(next);
@@ -8270,6 +9054,16 @@ function App(){
           engLicenses={datasets.englicense?.records || []}
           onSaveLicenses={(records)=>{
             const next={...datasets, licenses:{records, filename: datasets.licenses?.filename || "手動編集"}};
+            persist(next);
+          }}
+          orgs={datasets.org?.records || []}
+          orgHist={datasets.orghist?.records || []}
+          userEmail={(authUser && authUser.email) || ""}
+          onApplyOrg={({orgs, employees, hist})=>{
+            // 組織ツリー・社員データ（所属名の同期）・履歴を1回の保存でまとめて反映する
+            const next={...datasets, org:{records:orgs, filename:"手動編集"}};
+            if(employees) next.employee={records:employees, filename: datasets.employee?.filename || "手動編集"};
+            if(hist && hist.length) next.orghist={records:[...(datasets.orghist?.records||[]), ...hist], filename:"手動編集"};
             persist(next);
           }}
         />
@@ -8452,7 +9246,7 @@ function App(){
             <div className="pair-group-grow">
               <div className="field-label">所属部</div>
               <div className="field-control">
-                <MultiSelect options={deptOptions} selected={selectedDept} onChange={setSelectedDept} placeholder="選択してください（複数可）"/>
+                <MultiSelect options={deptOptions} selected={selectedDept} onChange={setSelectedDept} placeholder="選択してください（複数可）" searchable={orgIdxApp.ordered.length>0}/>
               </div>
             </div>
           </div>
