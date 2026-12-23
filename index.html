@@ -396,6 +396,14 @@
   .m-kenmu-edit{display:flex;gap:12px;align-items:flex-start;padding:8px 14px 10px 238px;background:var(--panel-sunk);border-bottom:1px solid var(--line-soft);font-size:12px;}
   .m-kenmu-date{display:flex;flex-direction:column;gap:2px;font-weight:700;color:var(--muted);white-space:nowrap;margin-right:8px;}
   .m-kenmu-date input{font-size:12px;padding:3px 6px;border:1px solid var(--line);border-radius:6px;font-weight:400;}
+  .m-hist-from{color:var(--muted);text-decoration:line-through;text-decoration-color:rgba(91,95,130,.45);}
+  .m-hist-to{font-weight:700;}
+  .m-ken-line{display:flex;gap:6px;align-items:baseline;line-height:1.6;}
+  .m-ken-tag{flex:0 0 auto;font-size:10px;font-weight:700;border-radius:3px;padding:0 4px;line-height:1.5;border:1px solid;}
+  .m-ken-tag.add{color:var(--green);border-color:var(--green);background:var(--green-soft);}
+  .m-ken-tag.del{color:var(--red);border-color:var(--red);background:var(--red-soft);}
+  .m-ken-tag.keep{color:var(--muted2);border-color:var(--line);}
+  .m-ken-del{color:var(--muted);text-decoration:line-through;}
   .m-hist-edit td{vertical-align:top;background:var(--panel-sunk);}
   .m-hist-pair{display:flex;gap:6px;align-items:center;margin-bottom:3px;}
   .m-hist-pair span{font-size:10.5px;color:var(--muted);width:44px;flex:0 0 44px;}
@@ -3889,6 +3897,12 @@ function cleanKenmuList(list){
     .filter((k)=>k.DEPT || k.POSITION);
 }
 // 本務・兼務の所属の文字（所属部での絞り込みに使う）
+// 異動履歴の兼務（「所属 ／ 役職、所属 ／ 役職」の文字）を比べて、追加・解除・継続に分ける
+function kenmuDiff(fromText, toText){
+  const sp=(t)=>String(t||"").split("、").map((x)=>x.trim()).filter(Boolean);
+  const a=sp(fromText), b=sp(toText);
+  return {added:b.filter((x)=>!a.includes(x)), removed:a.filter((x)=>!b.includes(x)), kept:b.filter((x)=>a.includes(x))};
+}
 function empDeptTexts(e){ return [e && e.DEPT, ...empKenmu(e).map((k)=>k.DEPT)].filter(Boolean); }
 function normOrgName(s){ return String(s||"").normalize("NFKC").replace(/\s+/g,"").toLowerCase(); }
 function newOrgId(){ return "o"+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
@@ -5404,14 +5418,17 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                         <td>
                           <div className="m-hist-pair"><span>変更前</span><input className="m-input" value={he.FROM} placeholder="（なし）" onChange={setH("FROM")}/></div>
                           <div className="m-hist-pair"><span>変更後</span><input className="m-input" value={he.TO} placeholder="（なし）" onChange={setH("TO")}/></div>
-                          <div className="m-hist-pair"><span>兼務 前</span><input className="m-input" value={he.KEN_FROM} placeholder="（なし）" onChange={setH("KEN_FROM")}/></div>
-                          <div className="m-hist-pair"><span>兼務 後</span><input className="m-input" value={he.KEN_TO} placeholder="（なし）" onChange={setH("KEN_TO")}/></div>
                         </td>
                         <td>
                           <div className="m-hist-pair"><span>変更前</span><input className="m-input" value={he.POS_FROM} placeholder="（なし）" onChange={setH("POS_FROM")}/></div>
                           <div className="m-hist-pair"><span>変更後</span><input className="m-input" value={he.POS_TO} placeholder="（なし）" onChange={setH("POS_TO")}/></div>
                         </td>
-                        <td colSpan="2" style={{whiteSpace:"nowrap"}}>
+                        <td>
+                          <div className="m-hist-pair"><span>変更前</span><input className="m-input" value={he.KEN_FROM} placeholder="（なし）" onChange={setH("KEN_FROM")}/></div>
+                          <div className="m-hist-pair"><span>変更後</span><input className="m-input" value={he.KEN_TO} placeholder="（なし）" onChange={setH("KEN_TO")}/></div>
+                          <div className="bid-muted" style={{fontSize:10.5}}>「所属 ／ 役職」。複数あるときは「、」で区切ります。</div>
+                        </td>
+                        <td style={{whiteSpace:"nowrap"}}>
                           <button className="btn-outline" onClick={()=>saveHistEdit(emp)}>保存</button>
                           <button className="btn-ghost" onClick={()=>setHistEdit(null)}>取消</button>
                         </td>
@@ -5420,18 +5437,33 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                     if(!list.length && !(he && he.id==="__new__")) return (<div className="m-empno-none">記録はまだありません</div>);
                     return (
                     <table className="m-empno-table">
-                      <thead><tr><th>発令日</th><th>所属</th><th>役職</th><th>入力</th><th></th></tr></thead>
+                      <thead><tr><th style={{width:92}}>発令日</th><th>所属</th><th style={{width:150}}>役職</th><th>兼務</th><th style={{width:64}}></th></tr></thead>
                       <tbody>
                         {he && he.id==="__new__" && editRow("__new__")}
                         {list.map((h)=> (he && he.id===h.ID) ? editRow(h.ID) : (
                           <tr key={h.ID}>
                             <td style={{whiteSpace:"nowrap"}}>{fmtDate(h.DATE)}</td>
-                            <td>{(h.FROM||"-")===(h.TO||"-") ? (h.TO||"-") : (h.FROM||"（なし）")+" → "+(h.TO||"（なし）")}
-                              {(h.KEN_FROM||h.KEN_TO) &&
-                                <div className="bid-muted">兼務：{(h.KEN_FROM||"")===(h.KEN_TO||"") ? h.KEN_TO : (h.KEN_FROM||"（なし）")+" → "+(h.KEN_TO||"（なし）")}</div>}</td>
-                            <td>{(h.POS_FROM||"")===(h.POS_TO||"") ? (h.POS_TO||"-") : (h.POS_FROM||"（なし）")+" → "+(h.POS_TO||"（なし）")}</td>
-                            <td className="bid-muted">{h.ACTION}{h.BY ? "・"+h.BY : ""}
-                              {h.EDIT_AT ? <div title={"修正："+(h.EDIT_BY||"")+" "+new Date(h.EDIT_AT).toLocaleString("ja-JP")}>（修正済み{h.EDIT_BY ? "・"+h.EDIT_BY : ""}）</div> : null}</td>
+                            <td>{(h.FROM||"")===(h.TO||"") ? (h.TO||"-") : (
+                              <React.Fragment>
+                                <div className="m-hist-from">{h.FROM||"（なし）"}</div>
+                                <div className="m-hist-to">→ {h.TO||"（なし）"}</div>
+                              </React.Fragment>)}</td>
+                            <td>{(h.POS_FROM||"")===(h.POS_TO||"") ? (h.POS_TO||"-") : (
+                              <React.Fragment>
+                                <div className="m-hist-from">{h.POS_FROM||"（なし）"}</div>
+                                <div className="m-hist-to">→ {h.POS_TO||"（なし）"}</div>
+                              </React.Fragment>)}</td>
+                            <td>{(()=>{
+                              const d=kenmuDiff(h.KEN_FROM, h.KEN_TO);
+                              if(!d.added.length && !d.removed.length && !d.kept.length) return "-";
+                              return (
+                                <React.Fragment>
+                                  {d.added.map((x,i)=>(<div key={"a"+i} className="m-ken-line"><span className="m-ken-tag add">追加</span>{x}</div>))}
+                                  {d.removed.map((x,i)=>(<div key={"r"+i} className="m-ken-line"><span className="m-ken-tag del">解除</span><span className="m-ken-del">{x}</span></div>))}
+                                  {d.kept.map((x,i)=>(<div key={"k"+i} className="m-ken-line"><span className="m-ken-tag keep">継続</span><span className="bid-muted">{x}</span></div>))}
+                                </React.Fragment>
+                              );
+                            })()}</td>
                             <td style={{whiteSpace:"nowrap"}}>
                               <button className="btn-ghost" title="この履歴を修正" disabled={!!histEdit} onClick={()=>startHistEdit(emp, h)}><Ic.Edit size={12}/></button>
                               <button className="btn-ghost" title="この履歴を削除" style={{color:"var(--red)"}} disabled={!!histEdit} onClick={()=>deleteHist(h)}><Ic.X size={11}/></button>
