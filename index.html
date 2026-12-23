@@ -381,12 +381,22 @@
   .master-group-label:first-of-type{margin-top:14px;}
   .master-group-label.retired{color:var(--red);}
   .master-list{border:1px solid var(--line);border-radius:10px;overflow-x:auto;overflow-y:hidden;}
-  .master-row{display:grid;grid-template-columns:90px 64px 150px 1fr 120px 92px 76px 196px;align-items:center;gap:10px;
+  .master-row{display:grid;grid-template-columns:90px 64px 150px minmax(0,1fr) 120px 120px 92px 76px 196px;align-items:center;gap:10px;
     padding:10px 14px;border-bottom:1px solid var(--line-soft);font-size:13px;background:var(--panel);}
   .master-row:last-child{border-bottom:none;}
   .master-row.retired{background:var(--panel-raised);opacity:.75;}
   /* 退職者一覧だけ「退職日」列を追加する */
-  .master-list.retired-list .master-row{grid-template-columns:90px 64px 150px 1fr 120px 92px 76px 136px 196px;}
+  .master-list.retired-list .master-row{grid-template-columns:90px 64px 150px minmax(0,1fr) 120px 120px 92px 76px 136px 196px;}
+  /* 所属・役職：1行目が本務、2行目以降が兼務（所属と役職の行がそろうように1行ずつ表示） */
+  .m-comp, .m-pos{display:flex;flex-direction:column;min-width:0;}
+  .m-line{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.55;}
+  .m-kenmu{font-size:11.5px;color:var(--muted);}
+  .m-kenmu-tag{display:inline-block;font-size:9.5px;font-weight:700;color:var(--accent);border:1px solid var(--accent);border-radius:3px;
+    padding:0 3px;margin-right:4px;line-height:1.3;vertical-align:1px;}
+  .m-kenmu-edit{display:flex;gap:12px;align-items:flex-start;padding:8px 14px 10px 348px;background:var(--panel-sunk);border-bottom:1px solid var(--line-soft);font-size:12px;}
+  .m-kenmu-hd{font-weight:700;color:var(--muted);padding-top:6px;white-space:nowrap;}
+  .m-kenmu-rows{display:flex;flex-direction:column;gap:4px;flex:1;max-width:760px;}
+  .m-kenmu-row{display:grid;grid-template-columns:minmax(0,1fr) 150px 30px;gap:6px;align-items:center;}
   .m-retire-date{font-family:var(--mono);font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;
     background:var(--panel);color:var(--ink);width:100%;min-width:0;}
   .master-row-head{background:var(--panel-raised);font-family:var(--mono);font-size:10.5px;color:var(--muted2);
@@ -396,6 +406,7 @@
   .m-office input[type="checkbox"]{width:16px;height:16px;cursor:pointer;}
   .m-name{font-weight:700;color:var(--ink);}
   .m-comp{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+  .m-pos{color:var(--ink);font-size:12px;min-width:0;}
   .m-badge{font-family:var(--mono);font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;
     background:var(--green-soft);color:var(--green);width:fit-content;}
   .m-badge.retired{background:var(--red-soft);color:var(--red);}
@@ -434,7 +445,7 @@
   .tr-top{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:12.5px;}
   .tr-top input[type="date"]{font-size:12.5px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;}
   .tr-common{display:inline-flex;gap:6px;align-items:center;}
-  .tr-grid{display:grid;grid-template-columns:130px minmax(0,1.3fr) minmax(0,1.6fr) 130px 30px;gap:6px;align-items:center;margin-bottom:4px;}
+  .tr-grid{display:grid;grid-template-columns:130px minmax(0,1.3fr) minmax(0,1.6fr) 130px 52px 30px;gap:6px;align-items:center;margin-bottom:4px;}
   .tr-grid-head{font-size:11px;color:var(--muted);font-weight:600;}
   .tr-cur{font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   @media (max-width: 760px){ .tr-grid{grid-template-columns:1fr;} .org-actions{opacity:1;flex-wrap:wrap;} }
@@ -565,7 +576,8 @@
   .detail-table td.empty{text-align:center;color:var(--faint);white-space:normal;background:#fff;}
   @media(max-width:720px){
     .master-row, .master-list.retired-list .master-row{grid-template-columns:70px 1fr 70px;}
-    .master-row .m-comp{display:none;}
+    .master-row .m-comp, .master-row .m-pos{display:none;}
+    .m-kenmu-edit{padding-left:14px;flex-direction:column;}
     .master-row .m-gender{display:none;}
     .master-row .m-office{display:none;}
     .m-lic-panel, .m-detail-panel{padding-left:16px;}
@@ -1027,7 +1039,7 @@ function parseCsvFile(file){
 // fallback系＝CSV側が空/列なしのときだけ既存値を残す。always系＝CSVに値があっても常に既存値を残す（上書きしない）。
 const MANUAL_KEYS = {
   // EMP_NO / EMP_NO_HISTORY：社員番号の履歴（画面で入力する項目。社員データCSVの再取り込みで消さない）
-  employee:["OFFICE_TECH","RETIRE_DATE","HR_DATE","CONST_KBN","WORKPLACE","EMP_TYPE","OLD_NAME","NEW_NAME","NAME_CHANGE_TYPE","NAME_CHANGE","REG_CPDS","REG_CPD_NORIN","REG_CORINS","EMP_NO","EMP_NO_HISTORY","ORG_ID"],
+  employee:["OFFICE_TECH","RETIRE_DATE","HR_DATE","CONST_KBN","WORKPLACE","EMP_TYPE","OLD_NAME","NEW_NAME","NAME_CHANGE_TYPE","NAME_CHANGE","REG_CPDS","REG_CPD_NORIN","REG_CORINS","EMP_NO","EMP_NO_HISTORY","ORG_ID","KENMU"],
 };
 const ALWAYS_KEEP_KEYS = {
   // DATA_SRC：実績の種類（""またはなし＝コリンズ（工事実績）／"テクリス"＝テクリス（業務実績））。XML取込みで付ける印なので、CSVの再取り込みで消さない。
@@ -3526,7 +3538,10 @@ function PersonnelCard({emp, info, heldLicenses, licenses, literalMap, onRemove,
               <th>氏名</th><td>{emp.ID_NAME}</td>
               <th>フリガナ</th><td colSpan="5">{editingInfo ? <DTInput value={inf("FURI")} onChange={setInf("FURI")}/> : (info ? info.FURI : "-")}</td>
             </tr>
-            <tr><th>所属</th><td colSpan="7">{[emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ") || (emp.COMPCD || "-")}</td></tr>
+            <tr><th>所属</th><td colSpan="3">{cleanDeptPos(emp.DEPT, emp.POSITION).dept || (emp.COMPCD || "-")}
+              {empKenmu(emp).map((k,i)=>(<div key={i} style={{fontWeight:500}}>兼務：{k.DEPT}</div>))}</td>
+              <th>役職</th><td colSpan="3">{cleanDeptPos(emp.DEPT, emp.POSITION).pos || "-"}
+              {empKenmu(emp).map((k,i)=>(<div key={i} style={{fontWeight:500}}>兼務：{k.POSITION||"-"}</div>))}</td></tr>
             <tr>
               <th>生年月日</th><td>{editingInfo ? <DTInput value={inf("BDAY")} onChange={setInf("BDAY")} placeholder="YYYYMMDD" mono/> : (info ? fmtDateEra(info.BDAY) : "-")}</td>
               <th>入社日</th><td>{editingInfo ? <DTInput value={inf("NDAY")} onChange={setInf("NDAY")} placeholder="YYYYMMDD" mono/> : (info ? fmtDateEra(info.NDAY) : "-")}</td>
@@ -3803,7 +3818,7 @@ function PersonnelQualification({employees, enginfoRecords, licenses, engLicense
                     &nbsp;{e.ID_NAME}
                     {selectedList.includes(e.ENGCD) && <span style={{color:"var(--green)", fontSize:11, marginLeft:6}}>（追加済み）</span>}
                   </div>
-                  <div style={{color:"var(--muted2)", fontSize:11}}>{[e.DEPT, e.POSITION].filter(Boolean).join(" ／ ") || e.COMPCD || ""}</div>
+                  <div style={{color:"var(--muted2)", fontSize:11}}>{[e.DEPT, e.POSITION].filter(Boolean).join(" ／ ") || e.COMPCD || ""}{empKenmu(e).length ? "（兼務："+kenmuText(e)+"）" : ""}</div>
                 </div>
               ))}
               {suggestions.length===0 && <div style={{fontSize:12,color:"var(--faint)",padding:"6px 8px"}}>該当する社員が見つかりません</div>}
@@ -3850,13 +3865,31 @@ function PersonnelQualification({employees, enginfoRecords, licenses, engLicense
    orghist  ：{ID, KIND("異動"|"組織"), DATE(YYYYMMDD：発令日・実施日), ENGCD, NAME, FROM, TO, POS_FROM, POS_TO,
                ACTION(組織：作成／改称／新設／移動／統合／削除／紐付け、異動：一括入力／個別編集), COUNT, NOTE, BY, AT}
               FROM/TO はその時点の所属名（文字）で保存する（後の組織改称で過去の履歴が書き換わらないように）。 */
-function splitDeptPath(text){ return String(text||"").replace(/\u3000/g," ").split(/\s+/).filter(Boolean); }
+// 所属の文字を階層ごとに分ける。「／」の後ろは役職なので除く
+function splitDeptPath(text){ return String(text||"").split("／")[0].replace(/\u3000/g," ").split(/\s+/).filter(Boolean); }
+// 所属と役職を分ける：所属の文字に「／ 役職」が入っている古いデータは、「／」の後ろを役職として扱う（役職が空のとき）
+function cleanDeptPos(dept, pos){
+  const d=String(dept||""); const p=String(pos||"").trim();
+  const i=d.indexOf("／");
+  if(i<0) return {dept:d.replace(/\u3000/g," ").trim(), pos:p};
+  return {dept:d.slice(0,i).replace(/\u3000/g," ").trim(), pos: p || d.slice(i+1).replace(/／/g," ").trim()};
+}
+// 兼務：KENMU＝[{ORG_ID, DEPT, POSITION}]（兼務がある人だけ持つ）
+function empKenmu(e){ return ((e && Array.isArray(e.KENMU)) ? e.KENMU : []).filter((k)=>k && (k.DEPT || k.POSITION)); }
+function kenmuLabel(k){ return [k.DEPT, k.POSITION].filter(Boolean).join(" ／ "); }
+function kenmuText(e){ return empKenmu(e).map(kenmuLabel).join("、"); }
+function cleanKenmuList(list){
+  return (list||[]).map((k)=>({ORG_ID:String(k.ORG_ID||""), DEPT:String(k.DEPT||"").trim(), POSITION:String(k.POSITION||"").trim()}))
+    .filter((k)=>k.DEPT || k.POSITION);
+}
+// 本務・兼務の所属の文字（所属部での絞り込みに使う）
+function empDeptTexts(e){ return [e && e.DEPT, ...empKenmu(e).map((k)=>k.DEPT)].filter(Boolean); }
 function normOrgName(s){ return String(s||"").normalize("NFKC").replace(/\s+/g,"").toLowerCase(); }
 function newOrgId(){ return "o"+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
 function todayYmd(){ const d=new Date(); return ""+d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0"); }
 function makeOrgHist(fields, by){
   const base={ID:"h"+Date.now().toString(36)+Math.random().toString(36).slice(2,8), KIND:"", DATE:"", ENGCD:"", NAME:"",
-    FROM:"", TO:"", POS_FROM:"", POS_TO:"", ACTION:"", COUNT:0, NOTE:"", BY:by||"", AT:Date.now()};
+    FROM:"", TO:"", POS_FROM:"", POS_TO:"", KEN_FROM:"", KEN_TO:"", ACTION:"", COUNT:0, NOTE:"", BY:by||"", AT:Date.now()};
   const out={...base};
   Object.keys(fields||{}).forEach((k)=>{ const v=fields[k]; out[k]=(v===undefined||v===null) ? (typeof base[k]==="number" ? 0 : "") : v; });
   return out;
@@ -3895,20 +3928,38 @@ function orgIndex(orgs){
 }
 // 今の在職者の所属の文字から、組織ツリーを作る（同じ並びの文字は同じ組織）。links：{ENGCD: ORGID}
 function buildOrgTreeFromEmployees(employees){
-  const orgs=[]; const byKey={}; const links={};
-  (employees||[]).forEach((e)=>{
-    if(e.STATUS==="retired") return;
-    const tokens=splitDeptPath(e.DEPT);
-    if(!tokens.length) return;
+  const orgs=[]; const byKey={}; const links={}; const kenmuLinks={};
+  const ensure=(text)=>{
+    const tokens=splitDeptPath(text);
+    if(!tokens.length) return "";
     let parent="";
     tokens.forEach((t,i)=>{
       const key=tokens.slice(0,i+1).join(" ");
-      if(!byKey[key]){ const id=newOrgId()+i; byKey[key]=id; orgs.push({ORGID:id, NAME:t, PARENT:parent}); }
+      if(!byKey[key]){ const id=newOrgId()+orgs.length; byKey[key]=id; orgs.push({ORGID:id, NAME:t, PARENT:parent}); }
       parent=byKey[key];
     });
-    links[e.ENGCD]=parent;
+    return parent;
+  };
+  (employees||[]).forEach((e)=>{
+    if(e.STATUS==="retired") return;
+    const id=ensure(e.DEPT);
+    if(id) links[e.ENGCD]=id;
+    // 兼務の所属も組織にする
+    const ks=empKenmu(e);
+    if(ks.length) kenmuLinks[e.ENGCD]=ks.map((k)=>ensure(k.DEPT));
   });
-  return {orgs, links};
+  return {orgs, links, kenmuLinks};
+}
+// 組織ツリー作成・紐付けの結果を社員に反映する（本務 links、兼務 kenmuLinks）
+function applyOrgLinks(employees, links, kenmuLinks){
+  return (employees||[]).map((e)=>{
+    const id=links[e.ENGCD]; const kl=kenmuLinks && kenmuLinks[e.ENGCD];
+    if(!id && !kl) return e;
+    const out={...e};
+    if(id) out.ORG_ID=id;
+    if(kl){ const ks=empKenmu(e); out.KENMU=cleanKenmuList(ks.map((k,i)=> kl[i] ? {...k, ORG_ID:kl[i]} : k)); }
+    return out;
+  });
 }
 // 所属の文字のとおりの組織を探し、無い階層は作る。{orgs, id}
 function ensureOrgPath(orgs, text){
@@ -3926,18 +3977,33 @@ function ensureOrgPath(orgs, text){
 function syncEmployeeDepts(employees, orgs){
   const idx=orgIndex(orgs); let changed=0;
   const next=(employees||[]).map((e)=>{
-    if(e.STATUS==="retired" || !e.ORG_ID || !idx.byId[e.ORG_ID]) return e;
-    const path=idx.pathText(e.ORG_ID);
-    if(path===(e.DEPT||"")) return e;
-    changed++; return {...e, DEPT:path};
+    if(e.STATUS==="retired") return e;
+    let out=e;
+    if(e.ORG_ID && idx.byId[e.ORG_ID]){
+      const path=idx.pathText(e.ORG_ID);
+      if(path!==(e.DEPT||"")){
+        // 所属の文字に「／ 役職」が入っていた場合は、役職を役職欄に移す
+        const cp=cleanDeptPos(e.DEPT, e.POSITION);
+        out={...out, DEPT:path, POSITION:cp.pos};
+      }
+    }
+    const ks=empKenmu(e);
+    if(ks.some((k)=> k.ORG_ID && idx.byId[k.ORG_ID] && idx.pathText(k.ORG_ID)!==(k.DEPT||""))){
+      out={...out, KENMU:cleanKenmuList(ks.map((k)=> (k.ORG_ID && idx.byId[k.ORG_ID]) ? {...k, DEPT:idx.pathText(k.ORG_ID)} : k))};
+    }
+    if(out!==e) changed++;
+    return out;
   });
   return {employees:next, changed};
 }
 // 在職者で組織に紐付いていない人（ORG_ID が無い・存在しない組織を指している）
+// 兼務の所属が組織に紐付いていない人もここに含める
 function unlinkedActiveEmployees(employees, orgs){
   const ids=new Set((orgs||[]).map((o)=>o.ORGID));
-  return (employees||[]).filter((e)=> e.STATUS!=="retired" && !(e.ORG_ID && ids.has(e.ORG_ID)));
+  return (employees||[]).filter((e)=> e.STATUS!=="retired" &&
+    (!(e.ORG_ID && ids.has(e.ORG_ID)) || empKenmu(e).some((k)=> k.DEPT && !(k.ORG_ID && ids.has(k.ORG_ID)))));
 }
+function isMainUnlinked(e, ids){ return !(e.ORG_ID && ids.has(e.ORG_ID)); }
 function orgSiblingNameTaken(orgs, parent, name, exceptId){
   return (orgs||[]).some((o)=> o.ORGID!==exceptId && (o.PARENT||"")===(parent||"") && o.NAME===name);
 }
@@ -3986,15 +4052,26 @@ function orgOpMerge(orgs, employees, srcId, dstId){
   };
   mergeInto(srcId, dstId);
   // 退職者の ORG_ID も付け替える（DEPT は書き換えない。在職に戻したときに正しく紐付くように）
-  const emps=(employees||[]).map((e)=> (e.ORG_ID && remap[e.ORG_ID]) ? {...e, ORG_ID:remap[e.ORG_ID]} : e);
+  const emps=(employees||[]).map((e)=>{
+    let out=e;
+    if(e.ORG_ID && remap[e.ORG_ID]) out={...out, ORG_ID:remap[e.ORG_ID]};
+    const ks=empKenmu(e);
+    if(ks.some((k)=>k.ORG_ID && remap[k.ORG_ID])){
+      // 兼務先も付け替える。統合の結果、本務と同じ組織になった兼務は外す
+      const mainId=out.ORG_ID;
+      out={...out, KENMU:cleanKenmuList(ks.map((k)=> (k.ORG_ID && remap[k.ORG_ID]) ? {...k, ORG_ID:remap[k.ORG_ID]} : k)
+        .filter((k)=> !(e.STATUS!=="retired" && k.ORG_ID && k.ORG_ID===mainId && (k.POSITION||"")===(out.POSITION||""))))};
+    }
+    return out;
+  });
   return {orgs:list, employees:emps};
 }
 function orgOpDelete(orgs, employees, id){
   const idx=orgIndex(orgs);
   if(!idx.byId[id]) throw new Error("組織が見つかりません");
   const ids=idx.descendants(id);
-  const members=(employees||[]).filter((e)=> e.STATUS!=="retired" && ids.has(e.ORG_ID));
-  if(members.length) throw new Error("この組織（下の組織を含む）には在職者が"+members.length+"名います。先に別の組織へ「統合」するか、異動させてください");
+  const members=(employees||[]).filter((e)=> e.STATUS!=="retired" && (ids.has(e.ORG_ID) || empKenmu(e).some((k)=>ids.has(k.ORG_ID))));
+  if(members.length) throw new Error("この組織（下の組織を含む）には在職者が"+members.length+"名います（兼務を含む）。先に別の組織へ「統合」するか、異動させてください");
   return orgs.filter((o)=>!ids.has(o.ORGID));
 }
 
@@ -4043,6 +4120,12 @@ function OrgTreeEditor({orgs, employees, orgHist, onApply, userEmail}){
     Object.values(m).forEach((l)=>l.sort((a,b)=>(a.ID_NAME||"").localeCompare(b.ID_NAME||"","ja")));
     return m;
   },[actives, idx]);
+  // 各組織の兼務者（{emp, pos}）
+  const kenmuById=useMemo(()=>{
+    const m={};
+    actives.forEach((e)=>{ empKenmu(e).forEach((k)=>{ if(k.ORG_ID && idx.byId[k.ORG_ID]) (m[k.ORG_ID]=m[k.ORG_ID]||[]).push({emp:e, pos:k.POSITION||""}); }); });
+    return m;
+  },[actives, idx]);
   const totalCount=(id)=>{ let n=0; idx.descendants(id).forEach((x)=>{ n+=(membersById[x]||[]).length; }); return n; };
   const unlinked=useMemo(()=>unlinkedActiveEmployees(employees, orgs),[employees, orgs]);
   // 表記ゆれの候補：同じ上位組織の下で、全角・半角や空白の違いを除くと同じ名前の組織
@@ -4067,22 +4150,33 @@ function OrgTreeEditor({orgs, employees, orgHist, onApply, userEmail}){
   const run=(fn)=>{ try{ fn(); }catch(e){ window.alert(e.message||String(e)); } };
 
   const createTree=()=>{
-    const {orgs:built, links}=buildOrgTreeFromEmployees(employees);
+    const {orgs:built, links, kenmuLinks}=buildOrgTreeFromEmployees(employees);
     if(!built.length){ window.alert("所属が入力されている在職者がいないため、組織ツリーを作れません"); return; }
     if(!window.confirm("今の在職者の所属から、組織ツリーを作ります（"+built.length+"組織・"+Object.keys(links).length+"名を紐付け）。\n作成後、表記ゆれ（例：工事1部／工事１部）があれば「表記ゆれの候補」から統合して整えてください。\nよろしいですか？")) return;
-    const emps=(employees||[]).map((e)=> links[e.ENGCD] ? {...e, ORG_ID:links[e.ENGCD]} : e);
+    const emps=applyOrgLinks(employees, links, kenmuLinks);
     commit(built, emps, makeOrgHist({KIND:"組織", ACTION:"作成", DATE:todayYmd(), COUNT:Object.keys(links).length,
       NOTE:"今の所属から組織ツリーを作成（"+built.length+"組織）"}, userEmail));
     flash("組織ツリーを作成しました（"+built.length+"組織）");
   };
   const linkUnlinked=()=>{
-    const targets=unlinked.filter((e)=>splitDeptPath(e.DEPT).length);
+    const ids=new Set(orgs.map((o)=>o.ORGID));
+    const targets=unlinked.filter((e)=> (isMainUnlinked(e, ids) && splitDeptPath(e.DEPT).length) || empKenmu(e).some((k)=>k.DEPT && !(k.ORG_ID && ids.has(k.ORG_ID))));
     if(!targets.length){ window.alert("所属の文字が入っていないため、自動では紐付けられません。技術者在籍・所属管理の編集で所属を選んでください"); return; }
-    let list=[...orgs]; const before=list.length; const links={};
-    targets.forEach((e)=>{ const r=ensureOrgPath(list, e.DEPT); list=r.orgs; links[e.ENGCD]=r.id; });
+    let list=[...orgs]; const before=list.length; const links={}; const kenmuLinks={};
+    targets.forEach((e)=>{
+      if(isMainUnlinked(e, ids) && splitDeptPath(e.DEPT).length){ const r=ensureOrgPath(list, e.DEPT); list=r.orgs; links[e.ENGCD]=r.id; }
+      const ks=empKenmu(e);
+      if(ks.some((k)=>k.DEPT && !(k.ORG_ID && ids.has(k.ORG_ID)))){
+        kenmuLinks[e.ENGCD]=ks.map((k)=>{
+          if(k.ORG_ID && ids.has(k.ORG_ID)) return k.ORG_ID;
+          if(!splitDeptPath(k.DEPT).length) return "";
+          const r=ensureOrgPath(list, k.DEPT); list=r.orgs; return r.id;
+        });
+      }
+    });
     const created=list.length-before;
     if(!window.confirm(targets.length+"名を、所属の文字のとおりの組織に紐付けます"+(created ? "（ツリーに無い組織 "+created+"件を新しく作ります）" : "")+"。\nよろしいですか？")) return;
-    const emps=(employees||[]).map((e)=> links[e.ENGCD] ? {...e, ORG_ID:links[e.ENGCD]} : e);
+    const emps=applyOrgLinks(employees, links, kenmuLinks);
     commit(list, emps, makeOrgHist({KIND:"組織", ACTION:"紐付け", DATE:todayYmd(), COUNT:targets.length,
       NOTE:"未紐付けの在職者を所属の文字から紐付け"+(created ? "（新しい組織 "+created+"件）" : "")}, userEmail));
     flash(targets.length+"名を紐付けました");
@@ -4148,6 +4242,7 @@ function OrgTreeEditor({orgs, employees, orgHist, onApply, userEmail}){
     const kids=idx.children[id]||[];
     const open = visibleSet ? true : !!expanded[id];
     const direct=(membersById[id]||[]).length, total=totalCount(id);
+    const kenmuN=(kenmuById[id]||[]).length;
     const act = action && action.id===id ? action : null;
     return (
       <div key={id}>
@@ -4167,7 +4262,7 @@ function OrgTreeEditor({orgs, employees, orgHist, onApply, userEmail}){
           )}
           <button className="org-count" title="直属の在職者（下の組織を含めた人数）。クリックで直属の在職者を表示"
             onClick={()=>setMembersOpen(membersOpen===id ? null : id)}>
-            {direct}名{total!==direct ? "（計"+total+"名）" : ""}
+            {direct}名{total!==direct ? "（計"+total+"名）" : ""}{kenmuN ? "＋兼務"+kenmuN+"名" : ""}
           </button>
           {!act &&
             <span className="org-actions">
@@ -4207,8 +4302,9 @@ function OrgTreeEditor({orgs, employees, orgHist, onApply, userEmail}){
         }
         {membersOpen===id &&
           <div className="org-sub org-members" style={{paddingLeft:40+depth*20}}>
-            {direct===0 ? <span className="bid-muted">直属の在職者はいません</span>
+            {direct===0 && kenmuN===0 ? <span className="bid-muted">直属の在職者はいません</span>
               : (membersById[id]||[]).map((e)=>(<span key={e.ENGCD} className="bid-chip">{e.ID_NAME}{e.POSITION ? "（"+e.POSITION+"）" : ""}</span>))}
+            {(kenmuById[id]||[]).map((x,i)=>(<span key={"k"+i+x.emp.ENGCD} className="bid-chip" style={{borderStyle:"dashed"}} title="兼務">{x.emp.ID_NAME}（兼務{x.pos ? "・"+x.pos : ""}）</span>))}
           </div>
         }
         {open && kids.map((k)=>renderNode(k, depth+1))}
@@ -4262,7 +4358,13 @@ function OrgTreeEditor({orgs, employees, orgHist, onApply, userEmail}){
         <div className="storage-warn" style={{flexDirection:"column", alignItems:"stretch", marginBottom:10}}>
           <div><Ic.Warn/> <b>組織に紐付いていない在職者（{unlinked.length}名）</b>：所属部での絞り込みや組織改正が反映されません。</div>
           <div style={{margin:"6px 0", display:"flex", flexWrap:"wrap", gap:4}}>
-            {unlinked.slice(0,40).map((e)=>(<span key={e.ENGCD} className="bid-chip">{e.ID_NAME}：{e.DEPT||"所属なし"}</span>))}
+            {unlinked.slice(0,40).map((e)=>{
+              const ids=new Set(orgs.map((o)=>o.ORGID));
+              const parts=[];
+              if(isMainUnlinked(e, ids)) parts.push(e.DEPT||"所属なし");
+              empKenmu(e).forEach((k)=>{ if(k.DEPT && !(k.ORG_ID && ids.has(k.ORG_ID))) parts.push("兼務 "+k.DEPT); });
+              return (<span key={e.ENGCD} className="bid-chip">{e.ID_NAME}：{parts.join("、")}</span>);
+            })}
             {unlinked.length>40 && <span className="bid-muted">ほか{unlinked.length-40}名</span>}
           </div>
           <div><button className="btn-outline" onClick={linkUnlinked}>所属の文字のとおりに紐付ける（ツリーに無い組織は作成）</button>
@@ -4463,11 +4565,14 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     setEditDraft({
       EMPNO:currentEmpNo(emp), // 一覧に表示している社員番号（誤りの修正用）
       ID_NAME:emp.ID_NAME||"", COMPCD:emp.COMPCD||"", GENDER:emp.GENDER||"", OFFICE_TECH:emp.OFFICE_TECH||"",
-      DEPT_TEXT:[emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ "),
-      // 組織ツリーがある場合（在職者）：所属はツリーから選び、役職は別の欄で編集する
+      // 所属と役職は別の欄で編集する（古いデータで所属に「／ 役職」が入っている場合は分けて表示）
+      DEPT_TEXT:cleanDeptPos(emp.DEPT, emp.POSITION).dept,
+      // 組織ツリーがある場合（在職者）：所属はツリーから選ぶ
       ORG_ID:(emp.ORG_ID && orgIdx.byId[emp.ORG_ID]) ? emp.ORG_ID : "",
       ORG_TOUCHED:false,
-      POSITION:emp.POSITION||"",
+      POSITION:cleanDeptPos(emp.DEPT, emp.POSITION).pos,
+      // 兼務（ある人だけ）
+      KENMU:empKenmu(emp).map((k,i)=>({key:"k"+i, ORG_ID:(k.ORG_ID && orgIdx.byId[k.ORG_ID]) ? k.ORG_ID : "", DEPT:k.DEPT||"", POSITION:k.POSITION||"", TOUCHED:false, TEXT:""})),
     });
   };
   const cancelEdit=()=>{ setEditingCode(null); setEditDraft({}); };
@@ -4490,15 +4595,34 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       }
       position=String(editDraft.POSITION||"").trim();
     } else {
-      const parts=(editDraft.DEPT_TEXT||"").split("／");
-      dept=(parts[0]||"").trim();
-      position=parts.length>1 ? parts.slice(1).join("／").trim() : "";
+      const cp=cleanDeptPos(editDraft.DEPT_TEXT, editDraft.POSITION);
+      dept=cp.dept; position=cp.pos;
     }
-    const patch={ID_NAME:editDraft.ID_NAME, COMPCD:editDraft.COMPCD, GENDER:editDraft.GENDER, OFFICE_TECH:editDraft.OFFICE_TECH, DEPT:dept, POSITION:position, ...orgPatch};
-    // 在職者の所属・役職が変わったら、異動履歴に残す（発令日は入力した日）
-    const histFor=(code)=> (emp && emp.STATUS!=="retired" && ((emp.DEPT||"")!==dept || (emp.POSITION||"")!==position))
+    // 兼務
+    const kenmu=[];
+    for(const k of (editDraft.KENMU||[])){
+      let kd, kid=k.ORG_ID||"";
+      if(orgMode){
+        if(k.TOUCHED){
+          if(k.TEXT && !k.ORG_ID){ window.alert("兼務の所属は候補（組織ツリー）から選んでください。"); return; }
+          kd=k.ORG_ID ? orgIdx.pathText(k.ORG_ID) : "";
+        } else kd=k.DEPT||"";
+      } else {
+        kd=cleanDeptPos(k.DEPT, "").dept;
+      }
+      const kp=String(k.POSITION||"").trim();
+      if(!kd && !kp) continue;
+      if(!kd){ window.alert("兼務の所属を入力してください（不要な兼務は × で消してください）"); return; }
+      if(kd===dept && kp===position){ window.alert("兼務に、本務と同じ所属・役職が入っています"); return; }
+      kenmu.push({ORG_ID: orgMode ? kid : (k.ORG_ID||""), DEPT:kd, POSITION:kp});
+    }
+    const kenmuClean=cleanKenmuList(kenmu);
+    const patch={ID_NAME:editDraft.ID_NAME, COMPCD:editDraft.COMPCD, GENDER:editDraft.GENDER, OFFICE_TECH:editDraft.OFFICE_TECH, DEPT:dept, POSITION:position, KENMU:kenmuClean, ...orgPatch};
+    // 在職者の所属・役職・兼務が変わったら、異動履歴に残す（発令日は入力した日）
+    const kenFrom=emp ? kenmuText(emp) : "", kenTo=kenmuText({KENMU:kenmuClean});
+    const histFor=(code)=> (emp && emp.STATUS!=="retired" && ((emp.DEPT||"")!==dept || (emp.POSITION||"")!==position || kenFrom!==kenTo))
       ? [makeOrgHist({KIND:"異動", ACTION:"個別編集", DATE:todayYmd(), ENGCD:code, NAME:editDraft.ID_NAME||emp.ID_NAME||"",
-          FROM:emp.DEPT||"", TO:dept, POS_FROM:emp.POSITION||"", POS_TO:position}, userEmail)]
+          FROM:emp.DEPT||"", TO:dept, POS_FROM:emp.POSITION||"", POS_TO:position, KEN_FROM:kenFrom, KEN_TO:kenTo}, userEmail)]
       : [];
     const curNo=currentEmpNo(emp);
     const newNo=String(editDraft.EMPNO||"").trim().replace(/[０-９]/g,(c)=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
@@ -4566,6 +4690,11 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       if(useOrg){
         const id=(e.ORG_ID && orgIdx.byId[e.ORG_ID]) ? e.ORG_ID : orgIdx.findByPathText(e.DEPT);
         if(id){ out.ORG_ID=id; out.DEPT=orgIdx.pathText(id); }
+        const ks=empKenmu(e);
+        if(ks.length) out.KENMU=cleanKenmuList(ks.map((k)=>{
+          const kid=(k.ORG_ID && orgIdx.byId[k.ORG_ID]) ? k.ORG_ID : orgIdx.findByPathText(k.DEPT);
+          return kid ? {...k, ORG_ID:kid, DEPT:orgIdx.pathText(kid)} : k;
+        }));
       }
       return out;
     });
@@ -4723,7 +4852,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
   };
 
   /* ---- 異動の一括入力 ---- */
-  const newTrRow=(init)=>({key:Math.random().toString(36).slice(2,9), who:"", orgId:"", pos:"", posEdited:false, ...(init||{})});
+  const newTrRow=(init)=>({key:Math.random().toString(36).slice(2,9), who:"", orgId:"", pos:"", posEdited:false, dropKenmu:false, ...(init||{})});
   const activeByEngcd=useMemo(()=>{ const m={}; employees.forEach((e)=>{ m[e.ENGCD]=e; }); return m; },[employees]);
   // 社員番号（技術者コード・現在・過去の番号）または氏名から社員を探す
   const resolveWho=(who)=>{
@@ -4750,7 +4879,8 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     trRows.forEach((r)=>{
       if(!String(r.who||"").trim()) return;
       const emp=resolveWho(r.who);
-      const it={key:r.key, who:r.who, emp, orgId:r.orgId, pos:String(r.pos||"").trim(), error:"", noChange:false};
+      const it={key:r.key, who:r.who, emp, orgId:r.orgId, pos:String(r.pos||"").trim(), error:"", noChange:false,
+        dropKenmu: !!(r.dropKenmu && emp && empKenmu(emp).length)};
       if(!emp) it.error="社員が見つかりません";
       else if(emp.STATUS==="retired") it.error="退職者です";
       else if(seen[emp.ENGCD]) it.error="同じ人が2回入っています";
@@ -4758,7 +4888,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       if(emp) seen[emp.ENGCD]=true;
       if(!it.error){
         it.toPath=orgIdx.pathText(r.orgId);
-        it.noChange = it.toPath===(emp.DEPT||"") && r.orgId===(emp.ORG_ID||"") && it.pos===(emp.POSITION||"");
+        it.noChange = it.toPath===(emp.DEPT||"") && r.orgId===(emp.ORG_ID||"") && it.pos===(emp.POSITION||"") && !it.dropKenmu;
       }
       items.push(it);
     });
@@ -4772,10 +4902,14 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     if(!ok.length){ window.alert("反映する異動がありません"); return; }
     const byEng={}; ok.forEach((it)=>{ byEng[it.emp.ENGCD]=it; });
     const hist=ok.map((it)=>makeOrgHist({KIND:"異動", ACTION:"一括入力", DATE:trConfirm.date, ENGCD:it.emp.ENGCD, NAME:it.emp.ID_NAME||"",
-      FROM:it.emp.DEPT||"", TO:it.toPath, POS_FROM:it.emp.POSITION||"", POS_TO:it.pos}, userEmail));
+      FROM:it.emp.DEPT||"", TO:it.toPath, POS_FROM:it.emp.POSITION||"", POS_TO:it.pos,
+      KEN_FROM:kenmuText(it.emp), KEN_TO: it.dropKenmu ? "" : kenmuText(it.emp)}, userEmail));
     const next=employees.map((e)=>{
       const it=byEng[e.ENGCD];
-      return it ? {...e, ORG_ID:it.orgId, DEPT:it.toPath, POSITION:it.pos, HR_DATE:trConfirm.date} : e;
+      if(!it) return e;
+      const out={...e, ORG_ID:it.orgId, DEPT:it.toPath, POSITION:it.pos, HR_DATE:trConfirm.date};
+      if(it.dropKenmu) out.KENMU=[];
+      return out;
     });
     saveWithHist(next, hist);
     setShowTransfer(false); setTrConfirm(null); setSelectedEngcds({}); setSelectMode(false);
@@ -4896,7 +5030,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                   <button className="btn-ghost" disabled={!trCommonOrg} onClick={()=>setTrRows((rows)=>rows.map((r)=>({...r, orgId:trCommonOrg})))}>全行に設定</button>
                 </span>
               </div>
-              <div className="tr-grid tr-grid-head"><span>社員番号・氏名</span><span>氏名 ／ 今の所属</span><span>新しい所属</span><span>役職</span><span></span></div>
+              <div className="tr-grid tr-grid-head"><span>社員番号・氏名</span><span>氏名 ／ 今の所属</span><span>新しい所属</span><span>役職</span><span title="兼務がある人だけ選べます">兼務</span><span></span></div>
               {trRows.map((r)=>{
                 const emp=resolveWho(r.who);
                 return (
@@ -4905,10 +5039,18 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                     <span className="tr-cur">
                       {!String(r.who||"").trim() ? <span className="bid-muted">-</span>
                         : !emp ? <span style={{color:"var(--red)"}}>見つかりません</span>
-                        : <React.Fragment><b>{emp.ID_NAME}</b>{emp.STATUS==="retired" && <span style={{color:"var(--red)"}}>（退職）</span>}<span className="bid-muted">　{[emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ")||"所属なし"}</span></React.Fragment>}
+                        : <React.Fragment><b>{emp.ID_NAME}</b>{emp.STATUS==="retired" && <span style={{color:"var(--red)"}}>（退職）</span>}<span className="bid-muted">　{[emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ")||"所属なし"}</span>
+                            {empKenmu(emp).length>0 && <span className="bid-muted" title={kenmuText(emp)}>（兼務：{kenmuText(emp)}）</span>}</React.Fragment>}
                     </span>
                     <OrgPicker orgs={orgList} value={r.orgId} onChange={(v)=>updTr(r.key, {orgId:v})}/>
                     <input className="m-input" value={r.pos} placeholder="役職（任意）" onChange={(e)=>updTr(r.key, {pos:e.target.value, posEdited:true})}/>
+                    <span style={{fontSize:11.5}}>
+                      {emp && empKenmu(emp).length>0
+                        ? <label className="chk-inline" title={"兼務：「"+kenmuText(emp)+"」\nチェックすると、この異動で兼務を外します。チェックしなければそのまま残ります。"}>
+                            <input type="checkbox" checked={!!r.dropKenmu} onChange={(e)=>updTr(r.key, {dropKenmu:e.target.checked})}/>外す
+                          </label>
+                        : <span className="bid-muted">-</span>}
+                    </span>
                     <button className="btn-ghost" title="この行を消す" onClick={()=>setTrRows((rows)=>rows.filter((x)=>x.key!==r.key))}><Ic.X size={11}/></button>
                   </div>
                 );
@@ -4928,9 +5070,12 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                   {trConfirm.items.map((it)=>(
                     <tr key={it.key} className={it.error||it.noChange ? "busy" : ""}>
                       <td>{it.emp ? it.emp.ID_NAME+"（"+currentEmpNo(it.emp)+"）" : it.who}</td>
-                      <td>{it.emp ? [it.emp.DEPT, it.emp.POSITION].filter(Boolean).join(" ／ ")||"-" : "-"}</td>
+                      <td>{it.emp ? [it.emp.DEPT, it.emp.POSITION].filter(Boolean).join(" ／ ")||"-" : "-"}
+                        {it.emp && empKenmu(it.emp).length>0 && <div className="bid-muted">兼務：{kenmuText(it.emp)}</div>}</td>
                       <td>→</td>
-                      <td>{it.error ? "-" : [it.toPath, it.pos].filter(Boolean).join(" ／ ")}</td>
+                      <td>{it.error ? "-" : [it.toPath, it.pos].filter(Boolean).join(" ／ ")}
+                        {!it.error && it.emp && empKenmu(it.emp).length>0 &&
+                          <div className="bid-muted">{it.dropKenmu ? "兼務を外す" : "兼務："+kenmuText(it.emp)+"（そのまま）"}</div>}</td>
                       <td style={{color: it.error ? "var(--red)" : undefined}}>{it.error || (it.noChange ? "変更なし（反映しません）" : "反映します")}</td>
                     </tr>
                   ))}
@@ -5012,18 +5157,16 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                   <input className="m-input" value={editDraft.ID_NAME}
                     onChange={(e)=>setEditDraft({...editDraft, ID_NAME:e.target.value})}/>
                   {(useOrg && !retired) ? (
-                    <span style={{display:"flex", gap:6, minWidth:0}}>
-                      <OrgPicker orgs={orgList} value={editDraft.ORG_ID}
-                        placeholder={(!editDraft.ORG_ID && emp.DEPT) ? ("未紐付け：「"+emp.DEPT+"」（変える場合は選ぶ）") : "所属を選ぶ"}
-                        onChange={(v,t)=>setEditDraft({...editDraft, ORG_ID:v, ORG_TEXT:t, ORG_TOUCHED:true})} style={{flex:"1 1 auto"}}/>
-                      <input className="m-input" style={{width:110, flex:"0 0 110px"}} value={editDraft.POSITION||""} placeholder="役職"
-                        onChange={(e)=>setEditDraft({...editDraft, POSITION:e.target.value})}/>
-                    </span>
+                    <OrgPicker orgs={orgList} value={editDraft.ORG_ID}
+                      placeholder={(!editDraft.ORG_ID && emp.DEPT) ? ("未紐付け：「"+emp.DEPT+"」（変える場合は選ぶ）") : "所属を選ぶ"}
+                      onChange={(v,t)=>setEditDraft({...editDraft, ORG_ID:v, ORG_TEXT:t, ORG_TOUCHED:true})}/>
                   ) : (
                   <input className="m-input" value={editDraft.DEPT_TEXT}
-                    placeholder="所属（例: ○○本部 ○○部 ／ 役職）"
+                    placeholder="所属（例: 鉄構本部 工事部 工事1部）"
                     onChange={(e)=>setEditDraft({...editDraft, DEPT_TEXT:e.target.value})}/>
                   )}
+                  <input className="m-input m-pos" value={editDraft.POSITION||""} placeholder="役職"
+                    onChange={(e)=>setEditDraft({...editDraft, POSITION:e.target.value})}/>
                   <span className="m-office">
                     <input type="checkbox" checked={!!editDraft.OFFICE_TECH}
                       onChange={(e)=>setEditDraft({...editDraft, OFFICE_TECH:e.target.checked ? "1" : ""})}
@@ -5047,11 +5190,22 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                         onChange={(e)=>setSelectedEngcds((m)=>{ const n={...m}; if(e.target.checked) n[emp.ENGCD]=true; else delete n[emp.ENGCD]; return n; })}/>}
                     {emp.ID_NAME}
                   </span>
-                  <span className="m-comp" title={(emp.DEPT || emp.POSITION) ? [emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ") : (emp.COMPCD || "")}>
-                    {(emp.DEPT || emp.POSITION)
-                      ? [emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ")
-                      : (emp.COMPCD || "-")}
-                  </span>
+                  {(()=>{
+                    const cp=cleanDeptPos(emp.DEPT, emp.POSITION);
+                    const ks=empKenmu(emp);
+                    return (
+                      <React.Fragment>
+                        <span className="m-comp" title={[cp.dept || emp.COMPCD || "", ...ks.map((k)=>"兼務："+(k.DEPT||""))].join("\n")}>
+                          <span className="m-line">{cp.dept || emp.COMPCD || "-"}</span>
+                          {ks.map((k,i)=>(<span key={i} className="m-line m-kenmu"><span className="m-kenmu-tag">兼</span>{k.DEPT||"-"}</span>))}
+                        </span>
+                        <span className="m-pos" title={[cp.pos, ...ks.map((k)=>"兼務："+(k.POSITION||"-"))].filter(Boolean).join("\n")}>
+                          <span className="m-line">{cp.pos || "-"}</span>
+                          {ks.map((k,i)=>(<span key={i} className="m-line m-kenmu">{k.POSITION||"-"}</span>))}
+                        </span>
+                      </React.Fragment>
+                    );
+                  })()}
                   <span className="m-office">
                     <input type="checkbox" checked={!!emp.OFFICE_TECH} disabled title="営業所専任技術者（編集モードで変更できます）"/>
                   </span>
@@ -5073,6 +5227,35 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                 </React.Fragment>
               )}
             </div>
+            {isEditing && (()=>{
+              const orgMode = useOrg && !retired;
+              const ks=editDraft.KENMU||[];
+              const setK=(key, patch)=>setEditDraft((d)=>({...d, KENMU:(d.KENMU||[]).map((k)=> k.key===key ? {...k, ...patch} : k)}));
+              return (
+                <div className="m-kenmu-edit">
+                  <span className="m-kenmu-hd">兼務</span>
+                  <div className="m-kenmu-rows">
+                    {ks.map((k)=>(
+                      <div key={k.key} className="m-kenmu-row">
+                        {orgMode
+                          ? <OrgPicker orgs={orgList} value={k.ORG_ID}
+                              placeholder={(!k.ORG_ID && k.DEPT) ? ("未紐付け：「"+k.DEPT+"」（変える場合は選ぶ）") : "兼務の所属を選ぶ"}
+                              onChange={(v,t)=>setK(k.key, {ORG_ID:v, TEXT:t, TOUCHED:true})}/>
+                          : <input className="m-input" value={k.DEPT} placeholder="兼務の所属（例: 鉄構本部 技術部）" onChange={(e)=>setK(k.key, {DEPT:e.target.value})}/>}
+                        <input className="m-input" value={k.POSITION} placeholder="兼務の役職（任意）" onChange={(e)=>setK(k.key, {POSITION:e.target.value})}/>
+                        <button className="btn-ghost" title="この兼務を消す" onClick={()=>setEditDraft((d)=>({...d, KENMU:(d.KENMU||[]).filter((x)=>x.key!==k.key)}))}><Ic.X size={11}/></button>
+                      </div>
+                    ))}
+                    <div>
+                      <button className="btn-ghost" onClick={()=>setEditDraft((d)=>({...d, KENMU:[...(d.KENMU||[]), {key:"k"+Date.now(), ORG_ID:"", DEPT:"", POSITION:"", TOUCHED:false, TEXT:""}]}))}>
+                        <Ic.Plus/> 兼務を追加
+                      </button>
+                      {ks.length===0 && <span className="bid-muted" style={{fontSize:11.5}}>兼務がある人だけ追加してください</span>}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
             {detailOpen &&
               <div className="m-detail-panel">
                 <div className="m-detail-grid">
@@ -5162,7 +5345,9 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                         {(histByEngcd[emp.ENGCD]||[]).map((h)=>(
                           <tr key={h.ID}>
                             <td style={{whiteSpace:"nowrap"}}>{fmtDate(h.DATE)}</td>
-                            <td>{(h.FROM||"-")===(h.TO||"-") ? (h.TO||"-") : (h.FROM||"（なし）")+" → "+(h.TO||"（なし）")}</td>
+                            <td>{(h.FROM||"-")===(h.TO||"-") ? (h.TO||"-") : (h.FROM||"（なし）")+" → "+(h.TO||"（なし）")}
+                              {(h.KEN_FROM||h.KEN_TO) &&
+                                <div className="bid-muted">兼務：{(h.KEN_FROM||"")===(h.KEN_TO||"") ? h.KEN_TO : (h.KEN_FROM||"（なし）")+" → "+(h.KEN_TO||"（なし）")}</div>}</td>
                             <td>{(h.POS_FROM||"")===(h.POS_TO||"") ? (h.POS_TO||"-") : (h.POS_FROM||"（なし）")+" → "+(h.POS_TO||"（なし）")}</td>
                             <td className="bid-muted">{h.ACTION}{h.BY ? "・"+h.BY : ""}</td>
                           </tr>
@@ -5213,6 +5398,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
             <span className="m-gender">性別</span>
             <span className="m-name">氏名</span>
             <span className="m-comp">所属</span>
+            <span className="m-pos">役職</span>
             <span className="m-office">営業所専任技術者</span>
             <span>資格</span>
             <span className="m-status">状態</span>
@@ -8053,7 +8239,7 @@ function App(){
 
       if(selectedDept.length){
         const emp=employeeMap[engRow.ENGCD];
-        const matched=selectedDept.some((cat)=> deptSelMatches(emp && emp.DEPT, cat));
+        const matched=selectedDept.some((cat)=> (emp ? empDeptTexts(emp) : [""]).some((d)=>deptSelMatches(d, cat)));
         if(!matched) return;
       }
 
@@ -8140,6 +8326,7 @@ function App(){
           name: emp ? emp.ID_NAME : ("(コード:"+engcd+")"),
           dept: emp ? emp.DEPT : "",
           position: emp ? emp.POSITION : "",
+          kenmu: emp ? kenmuText(emp) : "",
           age: kinfo ? calcAge(kinfo.BDAY, ageAsOf) : null,
           retired: !!(emp && emp.STATUS==="retired"),
           assignList,
@@ -8242,7 +8429,7 @@ function App(){
         }
         if(femaleOnlyF && (!emp || emp.GENDER!=="女性")) return;
         if(selectedDept.length){
-          const matched=selectedDept.some((cat)=> deptSelMatches(emp && emp.DEPT, cat));
+          const matched=selectedDept.some((cat)=> (emp ? empDeptTexts(emp) : [""]).some((d)=>deptSelMatches(d, cat)));
           if(!matched) return;
         }
         if(selectedLicenses.length){
@@ -8272,6 +8459,7 @@ function App(){
           name: emp ? emp.ID_NAME : ("(コード:"+engcd+")"),
           dept: emp ? emp.DEPT : "",
           position: emp ? emp.POSITION : "",
+          kenmu: emp ? kenmuText(emp) : "",
           age: kinfo ? calcAge(kinfo.BDAY, ageAsOf) : null,
           retired: !!(emp && emp.STATUS==="retired"),
           assignList,
@@ -8605,7 +8793,7 @@ function App(){
                     <button type="button" className="name name-link" onClick={(e)=>{ e.stopPropagation(); goToAssignPerson(r.engcd); }}>{r.name}</button>
                     {(r.age!==null && r.age!==undefined) || r.dept || r.position ? (
                       <span className="code">
-                        {[r.age!==null && r.age!==undefined ? r.age+"歳" : null, r.dept, r.position].filter(Boolean).join(" ／ ")}
+                        {[r.age!==null && r.age!==undefined ? r.age+"歳" : null, r.dept, r.position, r.kenmu ? "兼務："+r.kenmu : null].filter(Boolean).join(" ／ ")}
                       </span>
                     ) : null}
                     {r.retired && <span className="m-badge retired">退職</span>}
@@ -9429,7 +9617,7 @@ function App(){
               <div className="print-list-hd">
                 <span className="print-list-name">{considerPriorityOf(r.engcd) ? considerPriorityOf(r.engcd)+"位　" : ""}{r.name}</span>
                 <span className="print-list-meta">
-                  {[r.age!==null && r.age!==undefined ? r.age+"歳" : null, r.dept, r.position].filter(Boolean).join(" ／ ")}
+                  {[r.age!==null && r.age!==undefined ? r.age+"歳" : null, r.dept, r.position, r.kenmu ? "兼務："+r.kenmu : null].filter(Boolean).join(" ／ ")}
                 </span>
                 {r.retired && <span className="print-list-meta">（退職）</span>}
               </div>
