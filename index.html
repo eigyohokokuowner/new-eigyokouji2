@@ -393,7 +393,13 @@
   .m-kenmu{font-size:11.5px;color:var(--muted);}
   .m-kenmu-tag{display:inline-block;font-size:9.5px;font-weight:700;color:var(--accent);border:1px solid var(--accent);border-radius:3px;
     padding:0 3px;margin-right:4px;line-height:1.3;vertical-align:1px;}
-  .m-kenmu-edit{display:flex;gap:12px;align-items:flex-start;padding:8px 14px 10px 348px;background:var(--panel-sunk);border-bottom:1px solid var(--line-soft);font-size:12px;}
+  .m-kenmu-edit{display:flex;gap:12px;align-items:flex-start;padding:8px 14px 10px 238px;background:var(--panel-sunk);border-bottom:1px solid var(--line-soft);font-size:12px;}
+  .m-kenmu-date{display:flex;flex-direction:column;gap:2px;font-weight:700;color:var(--muted);white-space:nowrap;margin-right:8px;}
+  .m-kenmu-date input{font-size:12px;padding:3px 6px;border:1px solid var(--line);border-radius:6px;font-weight:400;}
+  .m-hist-edit td{vertical-align:top;background:var(--panel-sunk);}
+  .m-hist-pair{display:flex;gap:6px;align-items:center;margin-bottom:3px;}
+  .m-hist-pair span{font-size:10.5px;color:var(--muted);width:44px;flex:0 0 44px;}
+  .m-hist-pair .m-input{flex:1;min-width:0;}
   .m-kenmu-hd{font-weight:700;color:var(--muted);padding-top:6px;white-space:nowrap;}
   .m-kenmu-rows{display:flex;flex-direction:column;gap:4px;flex:1;max-width:760px;}
   .m-kenmu-row{display:grid;grid-template-columns:minmax(0,1fr) 150px 30px;gap:6px;align-items:center;}
@@ -4415,7 +4421,7 @@ function OrgTreeEditor({orgs, employees, orgHist, onApply, userEmail}){
   );
 }
 
-function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLicenses, onGoToPersonnel, onRenameEmployee, onDeleteEmployee, countEngcdUsage, orgs, orgHist, onSaveWithHistory, userEmail}){
+function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLicenses, onGoToPersonnel, onRenameEmployee, onDeleteEmployee, countEngcdUsage, orgs, orgHist, onSaveWithHistory, onSaveOrgHist, userEmail}){
   const [query,setQuery]=useState("");
   const [editingCode,setEditingCode]=useState(null);
   const [editDraft,setEditDraft]=useState({});
@@ -4453,6 +4459,44 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     Object.values(m).forEach((l)=>l.sort((a,b)=> String(b.DATE||"").localeCompare(String(a.DATE||"")) || (b.AT||0)-(a.AT||0)));
     return m;
   },[orgHist]);
+  // 異動履歴の修正（詳細の「異動履歴」）：{engcd, id（新規は"__new__"）, DATE(yyyy-mm-dd), FROM, TO, POS_FROM, POS_TO, KEN_FROM, KEN_TO}
+  const [histEdit,setHistEdit]=useState(null);
+  const startHistEdit=(emp, h)=>{
+    if(h) setHistEdit({engcd:emp.ENGCD, id:h.ID, DATE:ymd8ToInput(h.DATE), FROM:h.FROM||"", TO:h.TO||"", POS_FROM:h.POS_FROM||"", POS_TO:h.POS_TO||"",
+      KEN_FROM:h.KEN_FROM||"", KEN_TO:h.KEN_TO||""});
+    else setHistEdit({engcd:emp.ENGCD, id:"__new__", DATE:"", FROM:"", TO:emp.DEPT||"", POS_FROM:"", POS_TO:emp.POSITION||"",
+      KEN_FROM:"", KEN_TO:kenmuText(emp)});
+  };
+  const saveHistEdit=(emp)=>{
+    if(!histEdit) return;
+    const date=String(histEdit.DATE||"").replace(/-/g,"");
+    if(!/^\d{8}$/.test(date)){ window.alert("発令日を入力してください"); return; }
+    const f=(k)=>String(histEdit[k]||"").trim();
+    if(!f("FROM") && !f("TO") && !f("POS_FROM") && !f("POS_TO") && !f("KEN_FROM") && !f("KEN_TO")){ window.alert("所属・役職・兼務のどれかを入力してください"); return; }
+    const all=orgHist||[];
+    let nextHist, nextEmps=null;
+    if(histEdit.id==="__new__"){
+      nextHist=[...all, makeOrgHist({KIND:"異動", ACTION:"手入力", DATE:date, ENGCD:emp.ENGCD, NAME:emp.ID_NAME||"",
+        FROM:f("FROM"), TO:f("TO"), POS_FROM:f("POS_FROM"), POS_TO:f("POS_TO"), KEN_FROM:f("KEN_FROM"), KEN_TO:f("KEN_TO")}, userEmail)];
+    } else {
+      const old=all.find((h)=>h.ID===histEdit.id);
+      if(!old){ setHistEdit(null); return; }
+      nextHist=all.map((h)=> h.ID!==histEdit.id ? h : {...h, DATE:date, FROM:f("FROM"), TO:f("TO"), POS_FROM:f("POS_FROM"), POS_TO:f("POS_TO"),
+        KEN_FROM:f("KEN_FROM"), KEN_TO:f("KEN_TO"), EDIT_BY:userEmail||"", EDIT_AT:Date.now()});
+      // この履歴の発令日が「人事発令日」と同じだった場合は、人事発令日もあわせて直す
+      if(old.DATE && old.DATE!==date && emp.HR_DATE===old.DATE){
+        nextEmps=employees.map((e)=> e.ENGCD===emp.ENGCD ? {...e, HR_DATE:date} : e);
+        if(expandedDetail===emp.ENGCD) setDetailDraft((d)=>({...d, HR_DATE:ymd8ToInput(date)}));
+      }
+    }
+    if(onSaveOrgHist) onSaveOrgHist(nextHist, nextEmps);
+    setHistEdit(null);
+  };
+  const deleteHist=(h)=>{
+    if(!window.confirm(fmtDate(h.DATE)+" の異動履歴を削除します（今の所属・役職は変わりません）。\nよろしいですか？")) return;
+    if(onSaveOrgHist) onSaveOrgHist((orgHist||[]).filter((x)=>x.ID!==h.ID), null);
+    if(histEdit && histEdit.id===h.ID) setHistEdit(null);
+  };
   const saveWithHist=(records, hist)=>{
     if(onSaveWithHistory) onSaveWithHistory(records, hist||[]);
     else onSave(records);
@@ -4572,6 +4616,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       ORG_TOUCHED:false,
       POSITION:cleanDeptPos(emp.DEPT, emp.POSITION).pos,
       // 兼務（ある人だけ）
+      HIST_DATE:ymd8ToInput(todayYmd()), // 所属・役職・兼務が変わったときに異動履歴に残す発令日
       KENMU:empKenmu(emp).map((k,i)=>({key:"k"+i, ORG_ID:(k.ORG_ID && orgIdx.byId[k.ORG_ID]) ? k.ORG_ID : "", DEPT:k.DEPT||"", POSITION:k.POSITION||"", TOUCHED:false, TEXT:""})),
     });
   };
@@ -4618,10 +4663,16 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     }
     const kenmuClean=cleanKenmuList(kenmu);
     const patch={ID_NAME:editDraft.ID_NAME, COMPCD:editDraft.COMPCD, GENDER:editDraft.GENDER, OFFICE_TECH:editDraft.OFFICE_TECH, DEPT:dept, POSITION:position, KENMU:kenmuClean, ...orgPatch};
+    if(emp && emp.HR_DATE) patch.HR_DATE=emp.HR_DATE;
     // 在職者の所属・役職・兼務が変わったら、異動履歴に残す（発令日は入力した日）
     const kenFrom=emp ? kenmuText(emp) : "", kenTo=kenmuText({KENMU:kenmuClean});
+    const histDate=String(editDraft.HIST_DATE||"").replace(/-/g,"") || todayYmd();
+    if(!/^\d{8}$/.test(histDate)){ window.alert("発令日を正しく入力してください"); return; }
+    const posChanged = emp && emp.STATUS!=="retired" && ((emp.DEPT||"")!==dept || (emp.POSITION||"")!==position || kenFrom!==kenTo);
+    // 人事発令日：今の人事発令日より新しい（同じ）日付のときだけ更新する
+    if(posChanged && !(emp.HR_DATE && String(emp.HR_DATE)>histDate)) patch.HR_DATE=histDate;
     const histFor=(code)=> (emp && emp.STATUS!=="retired" && ((emp.DEPT||"")!==dept || (emp.POSITION||"")!==position || kenFrom!==kenTo))
-      ? [makeOrgHist({KIND:"異動", ACTION:"個別編集", DATE:todayYmd(), ENGCD:code, NAME:editDraft.ID_NAME||emp.ID_NAME||"",
+      ? [makeOrgHist({KIND:"異動", ACTION:"個別編集", DATE:histDate, ENGCD:code, NAME:editDraft.ID_NAME||emp.ID_NAME||"",
           FROM:emp.DEPT||"", TO:dept, POS_FROM:emp.POSITION||"", POS_TO:position, KEN_FROM:kenFrom, KEN_TO:kenTo}, userEmail)]
       : [];
     const curNo=currentEmpNo(emp);
@@ -5233,6 +5284,10 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
               const setK=(key, patch)=>setEditDraft((d)=>({...d, KENMU:(d.KENMU||[]).map((k)=> k.key===key ? {...k, ...patch} : k)}));
               return (
                 <div className="m-kenmu-edit">
+                  {!retired &&
+                    <label className="m-kenmu-date" title="所属・役職・兼務を変えたとき、この日付で異動履歴に残ります（人事発令日も更新）">
+                      発令日<input type="date" value={editDraft.HIST_DATE||""} onChange={(e)=>setEditDraft({...editDraft, HIST_DATE:e.target.value})}/>
+                    </label>}
                   <span className="m-kenmu-hd">兼務</span>
                   <div className="m-kenmu-rows">
                     {ks.map((k)=>(
@@ -5336,27 +5391,57 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                 <div className="m-empno">
                   <div className="m-empno-hd">
                     異動履歴
-                    <span className="m-empno-note">異動の一括入力や、所属・役職の編集で自動で記録されます（組織の改称などは、マスタメンテナンス「組織」の「組織改正の履歴」に記録）。</span>
+                    <span className="m-empno-note">異動の一括入力や、所属・役職の編集で自動で記録されます。発令日・内容の修正、追加・削除ができます（履歴を直しても今の所属・役職は変わりません）。</span>
+                    <button className="btn-ghost" style={{marginLeft:"auto"}} disabled={!!histEdit} onClick={()=>startHistEdit(emp, null)}><Ic.Plus/> 履歴を追加</button>
                   </div>
-                  {(histByEngcd[emp.ENGCD]||[]).length>0 ? (
+                  {(()=>{
+                    const list=histByEngcd[emp.ENGCD]||[];
+                    const he = histEdit && histEdit.engcd===emp.ENGCD ? histEdit : null;
+                    const setH=(k)=>(e)=>setHistEdit({...histEdit, [k]:e.target.value});
+                    const editRow=(key)=>(
+                      <tr key={key} className="m-hist-edit">
+                        <td><input type="date" className="m-input" value={he.DATE} onChange={setH("DATE")}/></td>
+                        <td>
+                          <div className="m-hist-pair"><span>変更前</span><input className="m-input" value={he.FROM} placeholder="（なし）" onChange={setH("FROM")}/></div>
+                          <div className="m-hist-pair"><span>変更後</span><input className="m-input" value={he.TO} placeholder="（なし）" onChange={setH("TO")}/></div>
+                          <div className="m-hist-pair"><span>兼務 前</span><input className="m-input" value={he.KEN_FROM} placeholder="（なし）" onChange={setH("KEN_FROM")}/></div>
+                          <div className="m-hist-pair"><span>兼務 後</span><input className="m-input" value={he.KEN_TO} placeholder="（なし）" onChange={setH("KEN_TO")}/></div>
+                        </td>
+                        <td>
+                          <div className="m-hist-pair"><span>変更前</span><input className="m-input" value={he.POS_FROM} placeholder="（なし）" onChange={setH("POS_FROM")}/></div>
+                          <div className="m-hist-pair"><span>変更後</span><input className="m-input" value={he.POS_TO} placeholder="（なし）" onChange={setH("POS_TO")}/></div>
+                        </td>
+                        <td colSpan="2" style={{whiteSpace:"nowrap"}}>
+                          <button className="btn-outline" onClick={()=>saveHistEdit(emp)}>保存</button>
+                          <button className="btn-ghost" onClick={()=>setHistEdit(null)}>取消</button>
+                        </td>
+                      </tr>
+                    );
+                    if(!list.length && !(he && he.id==="__new__")) return (<div className="m-empno-none">記録はまだありません</div>);
+                    return (
                     <table className="m-empno-table">
-                      <thead><tr><th>発令日</th><th>所属</th><th>役職</th><th>入力</th></tr></thead>
+                      <thead><tr><th>発令日</th><th>所属</th><th>役職</th><th>入力</th><th></th></tr></thead>
                       <tbody>
-                        {(histByEngcd[emp.ENGCD]||[]).map((h)=>(
+                        {he && he.id==="__new__" && editRow("__new__")}
+                        {list.map((h)=> (he && he.id===h.ID) ? editRow(h.ID) : (
                           <tr key={h.ID}>
                             <td style={{whiteSpace:"nowrap"}}>{fmtDate(h.DATE)}</td>
                             <td>{(h.FROM||"-")===(h.TO||"-") ? (h.TO||"-") : (h.FROM||"（なし）")+" → "+(h.TO||"（なし）")}
                               {(h.KEN_FROM||h.KEN_TO) &&
                                 <div className="bid-muted">兼務：{(h.KEN_FROM||"")===(h.KEN_TO||"") ? h.KEN_TO : (h.KEN_FROM||"（なし）")+" → "+(h.KEN_TO||"（なし）")}</div>}</td>
                             <td>{(h.POS_FROM||"")===(h.POS_TO||"") ? (h.POS_TO||"-") : (h.POS_FROM||"（なし）")+" → "+(h.POS_TO||"（なし）")}</td>
-                            <td className="bid-muted">{h.ACTION}{h.BY ? "・"+h.BY : ""}</td>
+                            <td className="bid-muted">{h.ACTION}{h.BY ? "・"+h.BY : ""}
+                              {h.EDIT_AT ? <div title={"修正："+(h.EDIT_BY||"")+" "+new Date(h.EDIT_AT).toLocaleString("ja-JP")}>（修正済み{h.EDIT_BY ? "・"+h.EDIT_BY : ""}）</div> : null}</td>
+                            <td style={{whiteSpace:"nowrap"}}>
+                              <button className="btn-ghost" title="この履歴を修正" disabled={!!histEdit} onClick={()=>startHistEdit(emp, h)}><Ic.Edit size={12}/></button>
+                              <button className="btn-ghost" title="この履歴を削除" style={{color:"var(--red)"}} disabled={!!histEdit} onClick={()=>deleteHist(h)}><Ic.X size={11}/></button>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
-                  ) : (
-                    <div className="m-empno-none">記録はまだありません</div>
-                  )}
+                    );
+                  })()}
                 </div>
                 <div className="m-detail-actions">
                   <button className="btn-primary" onClick={()=>saveDetail(emp.ENGCD)}>保存</button>
@@ -9183,6 +9268,12 @@ function App(){
           orgs={datasets.org?.records || []}
           orgHist={datasets.orghist?.records || []}
           userEmail={(authUser && authUser.email) || ""}
+          onSaveOrgHist={(histRecords, empRecords)=>{
+            // 異動履歴の修正・追加・削除（人事発令日をあわせて直す場合は社員データも一緒に保存）
+            const next={...datasets, orghist:{records:histRecords, filename:"手動編集"}};
+            if(empRecords) next.employee={records:empRecords, filename: datasets.employee?.filename || "手動編集"};
+            persist(next);
+          }}
           onSaveWithHistory={(records, hist)=>{
             // 社員データと異動履歴を1回の保存でまとめて反映する
             const next={...datasets, employee:{records, filename: datasets.employee?.filename || "手動編集"}};
