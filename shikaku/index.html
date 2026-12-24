@@ -380,7 +380,9 @@ const normCode=(v)=>{ const s=String(v||"").trim(); return /^\d+$/.test(s) ? Str
 /* 社員番号の履歴（工事実績システムの社員データ EMP_NO / EMP_NO_HISTORY）
    EMP_NO：現在の社員番号（空なら ENGCD と同じ）、EMP_NO_HISTORY：[{from,no,to}]（日付はYYYYMMDD） */
 const empNoHistoryOf=(e)=> Array.isArray(e && e.EMP_NO_HISTORY) ? e.EMP_NO_HISTORY.filter((h)=>h && h.no) : [];
-const currentEmpNo=(e)=> e ? (String(e.EMP_NO||"").trim() || String(e.ENGCD||"")) : "";
+// 社員番号の表示：数字だけで6桁に満たないもの（例：1、41）は前を0で埋めて6桁にする（000001、000041）
+const padNo=(v)=>{ const s=String(v??"").trim(); return /^\d{1,5}$/.test(s) ? s.padStart(6,"0") : s; };
+const currentEmpNo=(e)=> e ? padNo(String(e.EMP_NO||"").trim() || String(e.ENGCD||"")) : "";
 function allEmpNos(e){
   if(!e) return [];
   const out=[], seen=new Set();
@@ -418,7 +420,7 @@ const EMP_COLUMNS=[
   {key:"empType",   label:"雇用\n区分名",           w:62,  align:"c", extra:true},
   {key:"officeTech",label:"CPD推進/\n専任技術者",   w:84,  align:"c", extra:true},
   {key:"name",  label:"氏名_漢字", w:96},
-  {key:"engcd",     label:"技術者\nコード", w:70, align:"c", extra:true},
+  {key:"engcdDisp", label:"技術者\nコード", w:70, align:"c", extra:true},
   {key:"kana",      label:"氏名_カナ",  w:120, extra:true},
   {key:"nameChg",   label:"旧姓/新姓",  w:100, extra:true},
   {key:"age",       label:"年齢",       w:48,  align:"c", extra:true, num:true, fmt:(v)=>v+"歳"},
@@ -524,7 +526,7 @@ function buildRows(data){
     let pos=posText;
     if(!pos && parts.length>1 && isPositionText(parts[parts.length-1])) pos=parts.pop();
     const row={
-      code:currentEmpNo(e), engcd, allNos:allEmpNos(e).join(" "), retired:e.STATUS==="retired",
+      code:currentEmpNo(e), engcd, engcdDisp:padNo(engcd), allNos:allEmpNos(e).join(" "), retired:e.STATUS==="retired",
       dept0:parts[0]||"", dept1:parts[1]||"", dept2:parts[2]||"", dept3:parts[3]||"",
       dept4:parts.slice(4).join(" "),
       pos, name:e.ID_NAME||"", fullDept:deptText,
@@ -798,7 +800,7 @@ document.getElementById("xlsxBtn").onclick=()=>{
   const rows=visibleRows();
   const cols=shownCols();
   const head=cols.map((c)=>c.label.replace(/\n/g,""));
-  const aoa=[head, ...rows.map((r)=>cols.map((c)=>{ const v=cellVal(r,c.key); return (c.num||c.key==="code")&&/^\d+$/.test(v) ? Number(v) : v; }))];
+  const aoa=[head, ...rows.map((r)=>cols.map((c)=>{ const v=cellVal(r,c.key); return c.num&&/^\d+$/.test(v) ? Number(v) : v; }))]; // 社員番号は先頭の0を残すため文字のまま
   const ws=XLSX.utils.aoa_to_sheet(aoa);
   ws["!cols"]=cols.map((c)=>({wch:Math.max(6,Math.round(c.w/7))}));
   ws["!autofilter"]={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:aoa.length-1,c:head.length-1}})};
@@ -1025,7 +1027,7 @@ function effCls(r, roster, engcd){
   return {cls:null, fill:"unknown"};
 }
 const clsShow=(p)=> p.clsFill==="unknown" ? "不明（分類なしの期）" : p.clsFill==="later" ? clsLabel(p.cls)+"＊" : clsLabel(p.cls);
-const empLabel=(e)=> e ? `${e.ID_NAME||""}（社員番号 ${currentEmpNo(e)}${normCode(currentEmpNo(e))!==normCode(e.ENGCD)?"／技術者 "+e.ENGCD:""}${e.STATUS==="retired"?"・退職":""}）` : "";
+const empLabel=(e)=> e ? `${e.ID_NAME||""}（社員番号 ${currentEmpNo(e)}${normCode(currentEmpNo(e))!==normCode(e.ENGCD)?"／技術者 "+padNo(e.ENGCD):""}${e.STATUS==="retired"?"・退職":""}）` : "";
 
 /* ---- 期どうしの比較（同じ人＝紐付けた技術者コード、無ければ社員番号で判定） ---- */
 const personKey=(r)=>{ const e=resolveEngcd(r); return e ? "e:"+e : "n:"+normCode(r.no); };
