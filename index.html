@@ -2048,10 +2048,11 @@ function padEmpNo(v){
 function empNoHistoryOf(emp){
   return Array.isArray(emp && emp.EMP_NO_HISTORY) ? emp.EMP_NO_HISTORY.filter((h)=>h && h.no) : [];
 }
-// 現在の社員番号（EMP_NO、無ければ ENGCD）
+// 現在の社員番号（EMP_NO、無ければ ENGCD）。数字だけの番号は6桁ゼロ埋めで表示する（1 → 000001、41 → 000041）
+// ※番号の比較は normEmpNo で先頭ゼロを吸収しているので、ゼロ埋めしても照合には影響しない
 function currentEmpNo(emp){
   if(!emp) return "";
-  return String(emp.EMP_NO||"").trim() || String(emp.ENGCD||"");
+  return padEmpNo(String(emp.EMP_NO||"").trim() || String(emp.ENGCD||""));
 }
 // その社員の全番号（ENGCD・EMP_NO・履歴の番号。重複なし・表記は元のまま）
 function allEmpNos(emp){
@@ -2089,7 +2090,8 @@ function findEmployeeByEmpNo(employees, no){
 // 番号の文字列でのキーワード検索用（部分一致）。現在・過去・技術者コードのどれかに含まれればヒット。
 function empNoIncludes(emp, q){
   const t=String(q||"").trim();
-  return !!t && allEmpNos(emp).some((x)=>String(x).includes(t));
+  // 6桁ゼロ埋めの表記（000041 など）でも検索できるようにする
+  return !!t && allEmpNos(emp).some((x)=>String(x).includes(t) || padEmpNo(x).includes(t));
 }
 // YYYYMMDD の前日
 function prevDayYmd8(ymd){
@@ -4706,7 +4708,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       } else {
         const u=countEngcdUsage ? countEngcdUsage(engcd) : null;
         const usageMsg = u ? ("\n\n次のデータの番号もあわせて "+newNo+" に付け替えます：\n・工事の技術者情報 "+u.eng+"件\n・保有資格 "+u.englicense+"件\n・資格詳細 "+u.enginfo+"件\n・実績確認（有/無） "+u.verified+"件") : "";
-        if(!window.confirm("社員番号を "+engcd+" から "+newNo+" に修正します。"+usageMsg
+        if(!window.confirm("社員番号を "+padEmpNo(engcd)+" から "+padEmpNo(newNo)+" に修正します。"+usageMsg
           +"\n\n※役員昇格などで番号が変わった場合は、修正ではなく「詳細」の「社員番号の変更」で登録してください。"
           +"\n※保存済みの配置検討リスト・まとめ資料は保存時点の内容のままで、付け替わりません。\nよろしいですか？")) return;
         onRenameEmployee(engcd, newNo, {...patch, EMP_NO:"", EMP_NO_HISTORY:[]}, histFor(newNo));
@@ -5204,11 +5206,11 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                   title="社員番号（入力ミスの修正用。番号が変わった場合は「詳細」の「社員番号の変更」）"
                   onChange={(e)=>setEditDraft({...editDraft, EMPNO:e.target.value})}/>
               ) : (
-              <button type="button" className="m-code name-link" title={"人事資格検索でこの社員を表示"+(allEmpNos(emp).length>1 ? "\n番号："+allEmpNos(emp).join(" → ") : "")}
+              <button type="button" className="m-code name-link" title={"人事資格検索でこの社員を表示"+(allEmpNos(emp).length>1 ? "\n番号："+allEmpNos(emp).map(padEmpNo).join(" → ") : "")}
                 onClick={()=>onGoToPersonnel && onGoToPersonnel(emp.ENGCD)}>
                 #{currentEmpNo(emp)}
                 {normEmpNo(currentEmpNo(emp))!==normEmpNo(emp.ENGCD) &&
-                  <span className="m-code-sub" title="技術者コード（工事実績などの紐付けに使う番号）">技術者 {emp.ENGCD}</span>}
+                  <span className="m-code-sub" title="技術者コード（工事実績などの紐付けに使う番号）">技術者 {padEmpNo(emp.ENGCD)}</span>}
               </button>
               )}
               {isEditing ? (
@@ -5390,7 +5392,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                       </tbody>
                     </table>
                   ) : (
-                    <div className="m-empno-none">変更なし（社員番号＝技術者コード {emp.ENGCD}）</div>
+                    <div className="m-empno-none">変更なし（社員番号＝技術者コード {padEmpNo(emp.ENGCD)}）</div>
                   )}
                   <div className="m-empno-add">
                     <input type="text" placeholder="新しい社員番号" value={empNoDraft.no}
@@ -6895,7 +6897,7 @@ function LoginUsageModal({onClose, employees}){
                     ) : (
                       <span style={{display:"flex", gap:6, alignItems:"center"}}>
                         <span style={{fontSize:12, color:"var(--muted)"}}>
-                          {a.engcd ? (employeeByCode[a.engcd] ? "#"+a.engcd : "#"+a.engcd+"（該当なし）") : "未設定"}
+                          {a.engcd ? (employeeByCode[a.engcd] ? "#"+padEmpNo(a.engcd) : "#"+padEmpNo(a.engcd)+"（該当なし）") : "未設定"}
                         </span>
                         <button className="btn-ghost" onClick={()=>startLink(a)}><Ic.Edit size={12}/></button>
                       </span>
