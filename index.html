@@ -380,6 +380,7 @@
     color:var(--green);margin:18px 0 8px;}
   .master-group-label:first-of-type{margin-top:14px;}
   .master-group-label.retired{color:var(--red);}
+  .master-group-label.sec-in{color:var(--accent);}
   .master-list{border:1px solid var(--line);border-radius:10px;overflow-x:auto;overflow-y:hidden;}
   .master-row{display:grid;grid-template-columns:90px 64px 150px minmax(0,1fr) 120px 120px 92px 76px 196px;align-items:center;gap:10px;
     padding:10px 14px;border-bottom:1px solid var(--line-soft);font-size:13px;background:var(--panel);}
@@ -408,6 +409,10 @@
   .m-hist-pair{display:flex;gap:6px;align-items:center;margin-bottom:3px;}
   .m-hist-pair span{font-size:10.5px;color:var(--muted);width:44px;flex:0 0 44px;}
   .m-hist-pair .m-input{flex:1;min-width:0;}
+  .m-kenmu-tag.out{color:var(--amber);border-color:var(--amber);}
+  .tr-dest{display:flex;gap:6px;align-items:center;min-width:0;}
+  .tr-dest .chk-inline{font-size:11.5px;white-space:nowrap;width:auto;}
+  .tr-dest > .m-input{flex:1;min-width:0;}
   .m-kenmu-hd{font-weight:700;color:var(--muted);padding-top:6px;white-space:nowrap;}
   .m-kenmu-rows{display:flex;flex-direction:column;gap:4px;flex:1;max-width:760px;}
   .m-kenmu-row{display:grid;grid-template-columns:minmax(0,1fr) 150px 30px;gap:6px;align-items:center;}
@@ -424,6 +429,9 @@
   .m-badge{font-family:var(--mono);font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;
     background:var(--green-soft);color:var(--green);width:fit-content;}
   .m-badge.retired{background:var(--red-soft);color:var(--red);}
+  .m-badge.sec-in{background:var(--accent-soft);color:var(--accent);}
+  .m-badge.sec-out{background:var(--amber-soft);color:var(--amber);}
+  .m-status-sel{font-size:11.5px;padding:3px 4px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer;}
   .proof-badge{display:inline-flex;align-items:center;font-family:var(--mono);font-size:10.5px;font-weight:700;
     padding:3px 9px;border-radius:999px;white-space:nowrap;background:var(--panel-raised);color:var(--muted);}
   .proof-badge.cert{background:var(--green-soft);color:var(--green);}
@@ -1053,7 +1061,7 @@ function parseCsvFile(file){
 // fallback系＝CSV側が空/列なしのときだけ既存値を残す。always系＝CSVに値があっても常に既存値を残す（上書きしない）。
 const MANUAL_KEYS = {
   // EMP_NO / EMP_NO_HISTORY：社員番号の履歴（画面で入力する項目。社員データCSVの再取り込みで消さない）
-  employee:["OFFICE_TECH","RETIRE_DATE","HR_DATE","CONST_KBN","WORKPLACE","EMP_TYPE","OLD_NAME","NEW_NAME","NAME_CHANGE_TYPE","NAME_CHANGE","REG_CPDS","REG_CPD_NORIN","REG_CORINS","EMP_NO","EMP_NO_HISTORY","ORG_ID","KENMU"],
+  employee:["OFFICE_TECH","RETIRE_DATE","HR_DATE","CONST_KBN","WORKPLACE","EMP_TYPE","OLD_NAME","NEW_NAME","NAME_CHANGE_TYPE","NAME_CHANGE","REG_CPDS","REG_CPD_NORIN","REG_CORINS","EMP_NO","EMP_NO_HISTORY","ORG_ID","KENMU","SECONDED_OUT","SECONDED_FROM"],
 };
 const ALWAYS_KEEP_KEYS = {
   // DATA_SRC：実績の種類（""またはなし＝コリンズ（工事実績）／"テクリス"＝テクリス（業務実績））。XML取込みで付ける印なので、CSVの再取り込みで消さない。
@@ -2048,6 +2056,16 @@ function padEmpNo(v){
 function empNoHistoryOf(emp){
   return Array.isArray(emp && emp.EMP_NO_HISTORY) ? emp.EMP_NO_HISTORY.filter((h)=>h && h.no) : [];
 }
+/* ---- 社員の状態と出向 ----
+   STATUS：active（在職）／ seconded_in（受入出向者：他社から出向で来ている人。在職者にも退職者にも数えない）／ retired（退職）
+   SECONDED_OUT：true＝うちから他社へ出向中（在職者のまま。所属 DEPT には出向先の会社名を文字で入れる。組織ツリーには紐付けない）
+   SECONDED_FROM：受入出向者の出向元（会社名、任意） */
+const EMP_STATUS_LABEL={active:"在職", seconded_in:"受入出向者", retired:"退職"};
+function isSecondedIn(e){ return !!e && e.STATUS==="seconded_in"; }
+function isSecondedOut(e){ return !!e && e.STATUS!=="retired" && e.STATUS!=="seconded_in" && !!e.SECONDED_OUT; }
+function isActiveStaff(e){ return !!e && e.STATUS!=="retired" && e.STATUS!=="seconded_in"; }
+// 異動履歴に残す所属の文字（出向先は「【出向】会社名」）
+function histDeptLabel(dept, out){ return (out ? "【出向】" : "")+(dept||""); }
 // 現在の社員番号（EMP_NO、無ければ ENGCD）。数字だけの番号は6桁ゼロ埋めで表示する（1 → 000001、41 → 000041）
 // ※番号の比較は normEmpNo で先頭ゼロを吸収しているので、ゼロ埋めしても照合には影響しない
 function currentEmpNo(emp){
@@ -3530,6 +3548,8 @@ function PersonnelCard({emp, info, heldLicenses, licenses, literalMap, onRemove,
     <div className="personnel-card">
       <div className="personnel-card-hd">
         <span className="personnel-card-name">{emp.ID_NAME}<span className="code" style={{marginLeft:8}}>#{currentEmpNo(emp)}</span>
+          {isSecondedIn(emp) && <span className="m-badge sec-in" style={{marginLeft:8, fontSize:10}}>受入出向者</span>}
+          {isSecondedOut(emp) && <span className="m-badge sec-out" style={{marginLeft:8, fontSize:10}}>出向中</span>}
           {normEmpNo(currentEmpNo(emp))!==normEmpNo(emp.ENGCD) &&
             <span className="code" style={{marginLeft:8, fontSize:11}} title={"番号の履歴："+allEmpNos(emp).join(" → ")}>（技術者コード {emp.ENGCD}）</span>}
         </span>
@@ -3964,7 +3984,8 @@ function buildOrgTreeFromEmployees(employees){
   };
   (employees||[]).forEach((e)=>{
     if(e.STATUS==="retired") return;
-    const id=ensure(e.DEPT);
+    // 他社へ出向中の人の所属（出向先の会社名）は組織にしない
+    const id=isSecondedOut(e) ? "" : ensure(e.DEPT);
     if(id) links[e.ENGCD]=id;
     // 兼務の所属も組織にする
     const ks=empKenmu(e);
@@ -4023,9 +4044,9 @@ function syncEmployeeDepts(employees, orgs){
 function unlinkedActiveEmployees(employees, orgs){
   const ids=new Set((orgs||[]).map((o)=>o.ORGID));
   return (employees||[]).filter((e)=> e.STATUS!=="retired" &&
-    (!(e.ORG_ID && ids.has(e.ORG_ID)) || empKenmu(e).some((k)=> k.DEPT && !(k.ORG_ID && ids.has(k.ORG_ID)))));
+    ((!isSecondedOut(e) && !(e.ORG_ID && ids.has(e.ORG_ID))) || empKenmu(e).some((k)=> k.DEPT && !(k.ORG_ID && ids.has(k.ORG_ID)))));
 }
-function isMainUnlinked(e, ids){ return !(e.ORG_ID && ids.has(e.ORG_ID)); }
+function isMainUnlinked(e, ids){ return !isSecondedOut(e) && !(e.ORG_ID && ids.has(e.ORG_ID)); }
 function orgSiblingNameTaken(orgs, parent, name, exceptId){
   return (orgs||[]).some((o)=> o.ORGID!==exceptId && (o.PARENT||"")===(parent||"") && o.NAME===name);
 }
@@ -4614,8 +4635,10 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     return list;
   },[employees,query]);
 
-  const activeCount=employees.filter((e)=>e.STATUS!=="retired").length;
-  const retiredCount=employees.length-activeCount;
+  const activeCount=employees.filter(isActiveStaff).length;
+  const outCount=employees.filter(isSecondedOut).length;
+  const secInCount=employees.filter(isSecondedIn).length;
+  const retiredCount=employees.filter((e)=>e.STATUS==="retired").length;
 
   const startEdit=(emp)=>{
     setEditingCode(emp.ENGCD);
@@ -4632,6 +4655,8 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       ORG_TOUCHED:false,
       POSITION:cleanDeptPos(emp.DEPT, emp.POSITION).pos,
       // 兼務（ある人だけ）
+      SECONDED_OUT:isSecondedOut(emp),
+      SECONDED_FROM:emp.SECONDED_FROM||"",
       HIST_DATE:ymd8ToInput(todayYmd()), // 所属・役職・兼務が変わったときに異動履歴に残す発令日
       KENMU:empKenmu(emp).map((k,i)=>({key:"k"+i, ORG_ID:(k.ORG_ID && orgIdx.byId[k.ORG_ID]) ? k.ORG_ID : "", DEPT:k.DEPT||"", POSITION:k.POSITION||"", TOUCHED:false, TEXT:""})),
     });
@@ -4644,8 +4669,17 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
   const saveEdit=(engcd)=>{
     const emp=employees.find((e)=>e.ENGCD===engcd);
     let dept, position, orgPatch={};
-    const orgMode = useOrg && emp && emp.STATUS!=="retired";
-    if(orgMode){
+    const wasOut = isSecondedOut(emp);
+    const isOut = !!editDraft.SECONDED_OUT && isActiveStaff(emp);
+    const kenOrgMode = useOrg && emp && emp.STATUS!=="retired";
+    const orgMode = kenOrgMode && !isOut;
+    if(isOut){
+      // 他社へ出向中：所属は出向先の会社名（文字）
+      const cp=cleanDeptPos(editDraft.DEPT_TEXT, editDraft.POSITION);
+      if(!cp.dept){ window.alert("出向先（会社名）を入力してください"); return; }
+      dept=cp.dept; position=cp.pos; orgPatch={ORG_ID:""};
+    } else if(orgMode){
+      if(wasOut && !editDraft.ORG_TOUCHED){ window.alert("出向から戻る場合は、戻り先の所属を選んでください"); return; }
       // 所属をツリーから選ぶ。所属欄に触っていなければ今の所属のまま（未紐付けの人の所属の文字を消さないため）
       if(editDraft.ORG_TOUCHED){
         if(editDraft.ORG_TEXT && !editDraft.ORG_ID){ window.alert("所属は候補（組織ツリー）から選んでください。新しい組織は、マスタメンテナンスの「組織」で追加できます。"); return; }
@@ -4663,7 +4697,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     const kenmu=[];
     for(const k of (editDraft.KENMU||[])){
       let kd, kid=k.ORG_ID||"";
-      if(orgMode){
+      if(kenOrgMode){
         if(k.TOUCHED){
           if(k.TEXT && !k.ORG_ID){ window.alert("兼務の所属は候補（組織ツリー）から選んでください。"); return; }
           kd=k.ORG_ID ? orgIdx.pathText(k.ORG_ID) : "";
@@ -4675,21 +4709,24 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       if(!kd && !kp) continue;
       if(!kd){ window.alert("兼務の所属を入力してください（不要な兼務は × で消してください）"); return; }
       if(kd===dept && kp===position){ window.alert("兼務に、本務と同じ所属・役職が入っています"); return; }
-      kenmu.push({ORG_ID: orgMode ? kid : (k.ORG_ID||""), DEPT:kd, POSITION:kp});
+      kenmu.push({ORG_ID: kenOrgMode ? kid : (k.ORG_ID||""), DEPT:kd, POSITION:kp});
     }
     const kenmuClean=cleanKenmuList(kenmu);
     const patch={ID_NAME:editDraft.ID_NAME, COMPCD:editDraft.COMPCD, GENDER:editDraft.GENDER, OFFICE_TECH:editDraft.OFFICE_TECH, DEPT:dept, POSITION:position, KENMU:kenmuClean, ...orgPatch};
     if(emp && emp.HR_DATE) patch.HR_DATE=emp.HR_DATE;
+    if(isActiveStaff(emp)) patch.SECONDED_OUT=isOut;
+    if(isSecondedIn(emp)) patch.SECONDED_FROM=String(editDraft.SECONDED_FROM||"").trim();
     // 在職者の所属・役職・兼務が変わったら、異動履歴に残す（発令日は入力した日）
     const kenFrom=emp ? kenmuText(emp) : "", kenTo=kenmuText({KENMU:kenmuClean});
     const histDate=String(editDraft.HIST_DATE||"").replace(/-/g,"") || todayYmd();
     if(!/^\d{8}$/.test(histDate)){ window.alert("発令日を正しく入力してください"); return; }
-    const posChanged = emp && emp.STATUS!=="retired" && ((emp.DEPT||"")!==dept || (emp.POSITION||"")!==position || kenFrom!==kenTo);
+    const fromLabel=histDeptLabel(emp && emp.DEPT, wasOut), toLabel=histDeptLabel(dept, isOut);
+    const posChanged = emp && emp.STATUS!=="retired" && (fromLabel!==toLabel || (emp.POSITION||"")!==position || kenFrom!==kenTo);
     // 人事発令日：今の人事発令日より新しい（同じ）日付のときだけ更新する
     if(posChanged && !(emp.HR_DATE && String(emp.HR_DATE)>histDate)) patch.HR_DATE=histDate;
-    const histFor=(code)=> (emp && emp.STATUS!=="retired" && ((emp.DEPT||"")!==dept || (emp.POSITION||"")!==position || kenFrom!==kenTo))
+    const histFor=(code)=> posChanged
       ? [makeOrgHist({KIND:"異動", ACTION:"個別編集", DATE:histDate, ENGCD:code, NAME:editDraft.ID_NAME||emp.ID_NAME||"",
-          FROM:emp.DEPT||"", TO:dept, POS_FROM:emp.POSITION||"", POS_TO:position, KEN_FROM:kenFrom, KEN_TO:kenTo}, userEmail)]
+          FROM:fromLabel, TO:toLabel, POS_FROM:emp.POSITION||"", POS_TO:position, KEN_FROM:kenFrom, KEN_TO:kenTo}, userEmail)]
       : [];
     const curNo=currentEmpNo(emp);
     const newNo=String(editDraft.EMPNO||"").trim().replace(/[０-９]/g,(c)=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
@@ -4748,13 +4785,18 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     if(cur && (cur.RETIRE_DATE||"")===v) return;
     onSave(employees.map((e)=> e.ENGCD===engcd ? {...e, RETIRE_DATE:v} : e));
   };
-  const toggleStatus=(emp)=>{
+  // 状態の変更（在職／受入出向者／退職）
+  const setStatus=(emp, status)=>{
+    if(!EMP_STATUS_LABEL[status] || (emp.STATUS||"active")===status) return;
     const next=employees.map((e)=>{
       if(e.ENGCD!==emp.ENGCD) return e;
-      if(e.STATUS!=="retired") return {...e, STATUS:"retired"}; // 退職：最後の所属の文字をそのまま残す
-      // 在職に戻す：組織ツリーがあれば紐付け直す（組織が残っていればその今の名前に、無ければ所属の文字と同じ組織を探す）
-      const out={...e, STATUS:"active"};
-      if(useOrg){
+      if(status==="retired") return {...e, STATUS:"retired"}; // 退職：最後の所属の文字をそのまま残す
+      // 受入出向者は他社への出向（出向中）にはできない
+      const out={...e, STATUS:status};
+      if(status==="seconded_in") out.SECONDED_OUT=false;
+      if(e.STATUS!=="retired") return out;
+      // 退職から戻す：組織ツリーがあれば紐付け直す（組織が残っていればその今の名前に、無ければ所属の文字と同じ組織を探す）
+      if(useOrg && !isSecondedOut(out)){
         const id=(e.ORG_ID && orgIdx.byId[e.ORG_ID]) ? e.ORG_ID : orgIdx.findByPathText(e.DEPT);
         if(id){ out.ORG_ID=id; out.DEPT=orgIdx.pathText(id); }
         const ks=empKenmu(e);
@@ -4881,7 +4923,8 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
         hasDeptInfo: hasDeptCol || hasPosCol,
         totalListed: activeNormSet.size,
         matchedCount,
-        toRetireCount: employees.length-matchedCount,
+        // 受入出向者はリストに載っていなくても退職にしない
+        toRetireCount: employees.filter((e)=> !matchedEngcds.has(e.ENGCD) && !isSecondedIn(e)).length,
         unmatched,
         excluded,
         filename: file.name,
@@ -4894,7 +4937,11 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
   const applyImport=()=>{
     if(!importPreview) return;
     const next=employees.map((e)=>{
+      // 受入出向者（他社の社員）は在籍社員リストの対象外：そのまま残す
+      if(isSecondedIn(e)) return e;
       const isActive=importPreview.matchedEngcds.has(e.ENGCD);
+      // 他社へ出向中の人：在職かどうかだけリストで判定し、所属（出向先）・役職はこのシステムの内容を残す
+      if(isSecondedOut(e)) return {...e, STATUS: isActive ? "active" : "retired"};
       // 部署・役職は、その社員のいずれかの番号でリストに載っている行から取る（現在の番号を優先）
       const nos=[currentEmpNo(e), ...allEmpNos(e)].map(normEmpNo);
       const key=nos.find((n)=> importPreview.deptPosMap[n]);
@@ -4919,7 +4966,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
   };
 
   /* ---- 異動の一括入力 ---- */
-  const newTrRow=(init)=>({key:Math.random().toString(36).slice(2,9), who:"", orgId:"", pos:"", posEdited:false, dropKenmu:false, ...(init||{})});
+  const newTrRow=(init)=>({key:Math.random().toString(36).slice(2,9), who:"", orgId:"", pos:"", posEdited:false, dropKenmu:false, out:false, outCo:"", ...(init||{})});
   const activeByEngcd=useMemo(()=>{ const m={}; employees.forEach((e)=>{ m[e.ENGCD]=e; }); return m; },[employees]);
   // 社員番号（技術者コード・現在・過去の番号）または氏名から社員を探す
   const resolveWho=(who)=>{
@@ -4951,11 +4998,15 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       if(!emp) it.error="社員が見つかりません";
       else if(emp.STATUS==="retired") it.error="退職者です";
       else if(seen[emp.ENGCD]) it.error="同じ人が2回入っています";
-      else if(!r.orgId) it.error="新しい所属を候補から選んでください";
+      else if(r.out && isSecondedIn(emp)) it.error="受入出向者は他社への出向にできません";
+      else if(r.out && !String(r.outCo||"").trim()) it.error="出向先（会社名）を入力してください";
+      else if(!r.out && !r.orgId) it.error="新しい所属を候補から選んでください";
       if(emp) seen[emp.ENGCD]=true;
       if(!it.error){
-        it.toPath=orgIdx.pathText(r.orgId);
-        it.noChange = it.toPath===(emp.DEPT||"") && r.orgId===(emp.ORG_ID||"") && it.pos===(emp.POSITION||"") && !it.dropKenmu;
+        it.out=!!r.out;
+        it.toPath= r.out ? String(r.outCo).trim() : orgIdx.pathText(r.orgId);
+        if(r.out) it.orgId="";
+        it.noChange = it.toPath===(emp.DEPT||"") && it.out===isSecondedOut(emp) && (r.out || r.orgId===(emp.ORG_ID||"")) && it.pos===(emp.POSITION||"") && !it.dropKenmu;
       }
       items.push(it);
     });
@@ -4969,12 +5020,13 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
     if(!ok.length){ window.alert("反映する異動がありません"); return; }
     const byEng={}; ok.forEach((it)=>{ byEng[it.emp.ENGCD]=it; });
     const hist=ok.map((it)=>makeOrgHist({KIND:"異動", ACTION:"一括入力", DATE:trConfirm.date, ENGCD:it.emp.ENGCD, NAME:it.emp.ID_NAME||"",
-      FROM:it.emp.DEPT||"", TO:it.toPath, POS_FROM:it.emp.POSITION||"", POS_TO:it.pos,
+      FROM:histDeptLabel(it.emp.DEPT, isSecondedOut(it.emp)), TO:histDeptLabel(it.toPath, it.out), POS_FROM:it.emp.POSITION||"", POS_TO:it.pos,
       KEN_FROM:kenmuText(it.emp), KEN_TO: it.dropKenmu ? "" : kenmuText(it.emp)}, userEmail));
     const next=employees.map((e)=>{
       const it=byEng[e.ENGCD];
       if(!it) return e;
       const out={...e, ORG_ID:it.orgId, DEPT:it.toPath, POSITION:it.pos, HR_DATE:trConfirm.date};
+      if(isActiveStaff(e)) out.SECONDED_OUT=it.out; // 出向先へ／出向から戻る
       if(it.dropKenmu) out.KENMU=[];
       return out;
     });
@@ -4987,7 +5039,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       <div className="res-hd">
         <div>
           <h2>技術者在籍・所属管理</h2>
-          <p className="sub">{employees.length}名登録中（在職 {activeCount}名 ／ 退職 {retiredCount}名）</p>
+          <p className="sub">{employees.length}名登録中（在職 {activeCount}名{outCount ? "（うち出向中 "+outCount+"名）" : ""} ／ 受入出向者 {secInCount}名 ／ 退職 {retiredCount}名）</p>
         </div>
         <div style={{display:"flex", gap:8, flexWrap:"wrap"}}>
           <button className="btn-outline" disabled={!useOrg}
@@ -5106,10 +5158,17 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                     <span className="tr-cur">
                       {!String(r.who||"").trim() ? <span className="bid-muted">-</span>
                         : !emp ? <span style={{color:"var(--red)"}}>見つかりません</span>
-                        : <React.Fragment><b>{emp.ID_NAME}</b>{emp.STATUS==="retired" && <span style={{color:"var(--red)"}}>（退職）</span>}<span className="bid-muted">　{[emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ")||"所属なし"}</span>
+                        : <React.Fragment><b>{emp.ID_NAME}</b>{emp.STATUS==="retired" && <span style={{color:"var(--red)"}}>（退職）</span>}{isSecondedIn(emp) && <span style={{color:"var(--accent)"}}>（受入出向者）</span>}{isSecondedOut(emp) && <span style={{color:"var(--amber)"}}>（出向中）</span>}<span className="bid-muted">　{[emp.DEPT, emp.POSITION].filter(Boolean).join(" ／ ")||"所属なし"}</span>
                             {empKenmu(emp).length>0 && <span className="bid-muted" title={kenmuText(emp)}>（兼務：{kenmuText(emp)}）</span>}</React.Fragment>}
                     </span>
-                    <OrgPicker orgs={orgList} value={r.orgId} onChange={(v)=>updTr(r.key, {orgId:v})}/>
+                    <span className="tr-dest">
+                      <label className="chk-inline" title="他社へ出向する場合はチェックして、出向先の会社名を入力します">
+                        <input type="checkbox" checked={!!r.out} onChange={(e)=>updTr(r.key, {out:e.target.checked})}/>出向
+                      </label>
+                      {r.out
+                        ? <input className="m-input" value={r.outCo} placeholder="出向先（会社名）" onChange={(e)=>updTr(r.key, {outCo:e.target.value})}/>
+                        : <OrgPicker orgs={orgList} value={r.orgId} onChange={(v)=>updTr(r.key, {orgId:v})} style={{flex:"1 1 auto"}}/>}
+                    </span>
                     <input className="m-input" value={r.pos} placeholder="役職（任意）" onChange={(e)=>updTr(r.key, {pos:e.target.value, posEdited:true})}/>
                     <span style={{fontSize:11.5}}>
                       {emp && empKenmu(emp).length>0
@@ -5137,10 +5196,10 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                   {trConfirm.items.map((it)=>(
                     <tr key={it.key} className={it.error||it.noChange ? "busy" : ""}>
                       <td>{it.emp ? it.emp.ID_NAME+"（"+currentEmpNo(it.emp)+"）" : it.who}</td>
-                      <td>{it.emp ? [it.emp.DEPT, it.emp.POSITION].filter(Boolean).join(" ／ ")||"-" : "-"}
+                      <td>{it.emp ? [histDeptLabel(it.emp.DEPT, isSecondedOut(it.emp)), it.emp.POSITION].filter(Boolean).join(" ／ ")||"-" : "-"}
                         {it.emp && empKenmu(it.emp).length>0 && <div className="bid-muted">兼務：{kenmuText(it.emp)}</div>}</td>
                       <td>→</td>
-                      <td>{it.error ? "-" : [it.toPath, it.pos].filter(Boolean).join(" ／ ")}
+                      <td>{it.error ? "-" : [histDeptLabel(it.toPath, it.out), it.pos].filter(Boolean).join(" ／ ")}
                         {!it.error && it.emp && empKenmu(it.emp).length>0 &&
                           <div className="bid-muted">{it.dropKenmu ? "兼務を外す" : "兼務："+kenmuText(it.emp)+"（そのまま）"}</div>}</td>
                       <td style={{color: it.error ? "var(--red)" : undefined}}>{it.error || (it.noChange ? "変更なし（反映しません）" : "反映します")}</td>
@@ -5184,6 +5243,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
       {(()=>{
         const renderRow=(emp)=>{
           const retired=emp.STATUS==="retired";
+          const secIn=isSecondedIn(emp), secOut=isSecondedOut(emp);
           const isEditing=editingCode===emp.ENGCD;
           const licCodes=engLicMap[emp.ENGCD]||[];
           const licOpen=expandedLic===emp.ENGCD;
@@ -5223,13 +5283,13 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                   </select>
                   <input className="m-input" value={editDraft.ID_NAME}
                     onChange={(e)=>setEditDraft({...editDraft, ID_NAME:e.target.value})}/>
-                  {(useOrg && !retired) ? (
+                  {(useOrg && !retired && !editDraft.SECONDED_OUT) ? (
                     <OrgPicker orgs={orgList} value={editDraft.ORG_ID}
-                      placeholder={(!editDraft.ORG_ID && emp.DEPT) ? ("未紐付け：「"+emp.DEPT+"」（変える場合は選ぶ）") : "所属を選ぶ"}
+                      placeholder={secOut ? "出向から戻る所属を選ぶ" : (!editDraft.ORG_ID && emp.DEPT) ? ("未紐付け：「"+emp.DEPT+"」（変える場合は選ぶ）") : "所属を選ぶ"}
                       onChange={(v,t)=>setEditDraft({...editDraft, ORG_ID:v, ORG_TEXT:t, ORG_TOUCHED:true})}/>
                   ) : (
                   <input className="m-input" value={editDraft.DEPT_TEXT}
-                    placeholder="所属（例: 鉄構本部 工事部 工事1部）"
+                    placeholder={editDraft.SECONDED_OUT ? "出向先（会社名）" : "所属（例: 鉄構本部 工事部 工事1部）"}
                     onChange={(e)=>setEditDraft({...editDraft, DEPT_TEXT:e.target.value})}/>
                   )}
                   <input className="m-input m-pos" value={editDraft.POSITION||""} placeholder="役職"
@@ -5262,12 +5322,14 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                     const ks=empKenmu(emp);
                     return (
                       <React.Fragment>
-                        <span className="m-comp" title={[cp.dept || emp.COMPCD || "", ...ks.map((k)=>"兼務："+(k.DEPT||""))].join("\n")}>
-                          <span className="m-line">{cp.dept || emp.COMPCD || "-"}</span>
+                        <span className="m-comp" title={[(secOut ? "出向先：" : "")+(cp.dept || emp.COMPCD || ""), secIn && emp.SECONDED_FROM ? "出向元："+emp.SECONDED_FROM : "", ...ks.map((k)=>"兼務："+(k.DEPT||""))].filter(Boolean).join("\n")}>
+                          <span className="m-line">{secOut && <span className="m-kenmu-tag out">出向</span>}{cp.dept || emp.COMPCD || "-"}</span>
+                          {secIn && emp.SECONDED_FROM && <span className="m-line m-kenmu">出向元：{emp.SECONDED_FROM}</span>}
                           {ks.map((k,i)=>(<span key={i} className="m-line m-kenmu"><span className="m-kenmu-tag">兼</span>{k.DEPT||"-"}</span>))}
                         </span>
                         <span className="m-pos" title={[cp.pos, ...ks.map((k)=>"兼務："+(k.POSITION||"-"))].filter(Boolean).join("\n")}>
                           <span className="m-line">{cp.pos || "-"}</span>
+                          {secIn && emp.SECONDED_FROM && <span className="m-line m-kenmu">&nbsp;</span>}
                           {ks.map((k,i)=>(<span key={i} className="m-line m-kenmu">{k.POSITION||"-"}</span>))}
                         </span>
                       </React.Fragment>
@@ -5279,7 +5341,7 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                   <button type="button" className="m-lic-toggle" onClick={()=>setExpandedLic(licOpen?null:emp.ENGCD)}>
                     資格 {licCodes.length}件 {licOpen ? <Ic.Down/> : <Ic.Right/>}
                   </button>
-                  <span className={"m-badge"+(retired?" retired":"")}>{retired ? "退職" : "在職"}</span>
+                  <span className={"m-badge"+(retired?" retired":secIn?" sec-in":secOut?" sec-out":"")}>{retired ? "退職" : secIn ? "受入出向" : secOut ? "出向中" : "在職"}</span>
                   {retired && retireCell}
                   <span className="m-actions">
                     <button className="btn-ghost" onClick={()=>startEdit(emp)}><Ic.Edit/></button>
@@ -5287,9 +5349,11 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
                       title="人事発令日・建設業区分・勤務地・雇用区分名・旧姓/新姓・登録情報（CPDS／CPD／コリンズ）">
                       詳細{hasDetail(emp) && <span className="m-detail-mark"/>}
                     </button>
-                    <button className="btn-ghost" onClick={()=>toggleStatus(emp)}>
-                      {retired ? "在職に戻す" : "退職にする"}
-                    </button>
+                    <select className="m-status-sel" value={emp.STATUS==="retired" ? "retired" : secIn ? "seconded_in" : "active"}
+                      title="状態を変える（受入出向者＝他社から出向で来ている人。うちから他社への出向は、編集の「他社へ出向中」で設定）"
+                      onChange={(e)=>setStatus(emp, e.target.value)}>
+                      {Object.entries(EMP_STATUS_LABEL).map(([v,l])=>(<option key={v} value={v}>{l}</option>))}
+                    </select>
                   </span>
                 </React.Fragment>
               )}
@@ -5300,6 +5364,20 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
               const setK=(key, patch)=>setEditDraft((d)=>({...d, KENMU:(d.KENMU||[]).map((k)=> k.key===key ? {...k, ...patch} : k)}));
               return (
                 <div className="m-kenmu-edit">
+                  {!retired && !secIn &&
+                    <label className="m-kenmu-date" title="うちから他社へ出向している場合にチェックし、所属に出向先の会社名を入力します（在職者のまま）">
+                      他社へ出向中
+                      <span style={{display:"flex", alignItems:"center", gap:4, fontWeight:400}}>
+                        <input type="checkbox" checked={!!editDraft.SECONDED_OUT}
+                          onChange={(e)=>{ const on=e.target.checked; setEditDraft((d)=>({...d, SECONDED_OUT:on, DEPT_TEXT: on ? (secOut ? d.DEPT_TEXT : "") : d.DEPT_TEXT, ORG_TOUCHED: on ? d.ORG_TOUCHED : false})); }}/>
+                        {editDraft.SECONDED_OUT ? "所属欄に出向先" : "出向中にする"}
+                      </span>
+                    </label>}
+                  {secIn &&
+                    <label className="m-kenmu-date" title="他社から出向で来ている人の出向元（任意）">
+                      出向元（会社名）
+                      <input type="text" value={editDraft.SECONDED_FROM||""} placeholder="例：○○建設" onChange={(e)=>setEditDraft({...editDraft, SECONDED_FROM:e.target.value})}/>
+                    </label>}
                   {!retired &&
                     <label className="m-kenmu-date" title="所属・役職・兼務を変えたとき、この日付で異動履歴に残ります（人事発令日も更新）">
                       発令日<input type="date" value={editDraft.HIST_DATE||""} onChange={(e)=>setEditDraft({...editDraft, HIST_DATE:e.target.value})}/>
@@ -5509,7 +5587,8 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
           );
         };
 
-        const activeList=filtered.filter((e)=>e.STATUS!=="retired");
+        const activeList=filtered.filter(isActiveStaff);
+        const secInList=filtered.filter(isSecondedIn);
         const retiredList=filtered.filter((e)=>e.STATUS==="retired");
         const makeHead=(withRetireDate)=>(
           <div className="master-row master-row-head">
@@ -5533,6 +5612,13 @@ function EmployeeMaster({employees, onSave, licenses, engLicenses, onSaveEngLice
               {makeHead(false)}
               {activeList.map(renderRow)}
               {activeList.length===0 && <div className="empty">該当する在職者がいません</div>}
+            </div>
+
+            <div className="master-group-label sec-in" title="他社から出向で来ている人。在職者・退職者には数えません（在籍社員リストの取込みでも退職になりません）">受入出向者（{secInList.length}名）</div>
+            <div className="master-list">
+              {makeHead(false)}
+              {secInList.map(renderRow)}
+              {secInList.length===0 && <div className="empty">受入出向者はいません（他社から出向で来ている人は、右端の状態で「受入出向者」を選びます）</div>}
             </div>
 
             <div className="master-group-label retired">退職者（{retiredList.length}名）</div>
@@ -8337,6 +8423,8 @@ function App(){
         const emp=employeeMap[engRow.ENGCD];
         if(emp && emp.STATUS==="retired") return;
       }
+      // 他社へ出向中の人は候補に出さない
+      if(isSecondedOut(employeeMap[engRow.ENGCD])) return;
 
       if(!includeOfficeTech){
         const emp=employeeMap[engRow.ENGCD];
@@ -8448,6 +8536,7 @@ function App(){
           kenmu: emp ? kenmuText(emp) : "",
           age: kinfo ? calcAge(kinfo.BDAY, ageAsOf) : null,
           retired: !!(emp && emp.STATUS==="retired"),
+          secondedIn: isSecondedIn(emp),
           assignList,
           assignConflicts,
           assignFilterActive: hasAssignFilter,
@@ -8538,6 +8627,7 @@ function App(){
         if(excludeAwardedDutyOverlap && excludedForAwardedDutyOverlap.has(engcd)) return;
         const emp=employeeMap[engcd];
         if(!includeRetired && emp && emp.STATUS==="retired") return;
+        if(isSecondedOut(emp)) return; // 他社へ出向中の人は候補に出さない
         if(!includeOfficeTech && emp && emp.OFFICE_TECH) return;
         const kinfo=enginfoByEngcd[engcd];
         if(ageMinN!==null || ageMaxN!==null){
@@ -8581,6 +8671,7 @@ function App(){
           kenmu: emp ? kenmuText(emp) : "",
           age: kinfo ? calcAge(kinfo.BDAY, ageAsOf) : null,
           retired: !!(emp && emp.STATUS==="retired"),
+          secondedIn: isSecondedIn(emp),
           assignList,
           assignConflicts,
           assignFilterActive: true,
@@ -8916,6 +9007,7 @@ function App(){
                       </span>
                     ) : null}
                     {r.retired && <span className="m-badge retired">退職</span>}
+                    {r.secondedIn && <span className="m-badge sec-in" title="他社から出向で来ている人">受入出向</span>}
                     {r.noCorinsRecord && <span className="m-badge" title="工事実績（CORINS従事データ）が無いため、配置データ（配置予定の重複）のみから候補に挙がっています">実績データなし</span>}
                     {r.allVerified && <span className="verified-badge"><Ic.Check size={12}/> 確認済み（{r.okCount}/{r.totalCount}）</span>}
                     {r.partialVerified && <span className="partial-badge"><Ic.Check size={12}/> 一部確認済み（{r.okCount}/{r.totalCount}）</span>}
