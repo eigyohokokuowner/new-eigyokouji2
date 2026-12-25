@@ -38,6 +38,16 @@
   .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
   .spacer{flex:1;}
   .chk{display:flex;align-items:center;gap:4px;}
+  /* 状態（在職者・受入出向者・退職者）の複数選択 */
+  .msel{position:relative;}
+  .msel>summary{list-style:none;cursor:pointer;padding:5px 26px 5px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;white-space:nowrap;position:relative;}
+  .msel>summary::-webkit-details-marker{display:none;}
+  .msel>summary::after{content:"▾";position:absolute;right:8px;top:50%;transform:translateY(-50%);color:#5d6377;font-size:11px;}
+  .msel .pop{position:absolute;top:calc(100% + 4px);left:0;z-index:50;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:6px 4px;min-width:150px;}
+  .msel .pop label{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:5px;cursor:pointer;white-space:nowrap;}
+  .msel .pop label:hover{background:#f2f4f8;}
+  .msel .pop .cnt{margin-left:auto;color:#8a8f9c;font-size:11px;padding-left:10px;}
+  tr.secin td{background:#f6f3ff;}
 
   /* ---- table ---- */
   #app:not([hidden]){display:flex;flex-direction:column;height:100vh;}
@@ -213,10 +223,12 @@
     </div>
     <span class="meta" id="metaText"></span>
     <input type="search" id="q" class="t1" placeholder="氏名・社員番号・所属で検索" />
-    <select id="statusSel" class="t1">
-      <option value="active">在職者のみ</option>
-      <option value="all">退職者も含む</option>
-    </select>
+    <details class="msel t1" id="statusSel"><summary id="statusSum">在職者</summary>
+      <div class="pop">
+        <label><input type="checkbox" data-st="active" checked> 在職者<span class="cnt" data-st-cnt="active"></span></label>
+        <label><input type="checkbox" data-st="seconded_in"> 受入出向者<span class="cnt" data-st-cnt="seconded_in"></span></label>
+        <label><input type="checkbox" data-st="retired"> 退職者<span class="cnt" data-st-cnt="retired"></span></label>
+      </div></details>
     <label class="chk t1"><input type="checkbox" id="extraChk" /> 詳細項目を表示</label>
     <label class="chk t1"><input type="checkbox" id="freezeChk" checked /> 社員番号〜氏名を固定</label>
     <button class="btn t1" id="clearBtn">絞り込みをすべて解除</button>
@@ -381,6 +393,9 @@ const normCode=(v)=>{ const s=String(v||"").trim(); return /^\d+$/.test(s) ? Str
    EMP_NO：現在の社員番号（空なら ENGCD と同じ）、EMP_NO_HISTORY：[{from,no,to}]（日付はYYYYMMDD） */
 const empNoHistoryOf=(e)=> Array.isArray(e && e.EMP_NO_HISTORY) ? e.EMP_NO_HISTORY.filter((h)=>h && h.no) : [];
 // 社員番号の表示：数字だけで6桁に満たないもの（例：1、41）は前を0で埋めて6桁にする（000001、000041）
+// 社員の状態（工事実績システム２の STATUS）：active＝在職／seconded_in＝受入出向者（他社から出向で来ている人）／retired＝退職
+const empStatus=(e)=> e && e.STATUS==="retired" ? "retired" : e && e.STATUS==="seconded_in" ? "seconded_in" : "active";
+const STATUS_LABEL={active:"在職者", seconded_in:"受入出向者", retired:"退職者"};
 const padNo=(v)=>{ const s=String(v??"").trim(); return /^\d{1,5}$/.test(s) ? s.padStart(6,"0") : s; };
 const currentEmpNo=(e)=> e ? padNo(String(e.EMP_NO||"").trim() || String(e.ENGCD||"")) : "";
 function allEmpNos(e){
@@ -526,7 +541,7 @@ function buildRows(data){
     let pos=posText;
     if(!pos && parts.length>1 && isPositionText(parts[parts.length-1])) pos=parts.pop();
     const row={
-      code:currentEmpNo(e), engcd, engcdDisp:padNo(engcd), allNos:allEmpNos(e).join(" "), retired:e.STATUS==="retired",
+      code:currentEmpNo(e), engcd, engcdDisp:padNo(engcd), allNos:allEmpNos(e).join(" "), retired:e.STATUS==="retired", status:empStatus(e),
       dept0:parts[0]||"", dept1:parts[1]||"", dept2:parts[2]||"", dept3:parts[3]||"",
       dept4:parts.slice(4).join(" "),
       pos, name:e.ID_NAME||"", fullDept:deptText,
@@ -590,11 +605,11 @@ const ALL_COLS=[
   ...REG_COLUMNS.map((c)=>({...c, grp:"reg", w:62, align:"c"})),
   ...QUAL_COLUMNS.map((c)=>({...c, grp:"qual", w:c.width||Math.max(62, Math.max(...c.label.split("\n").map((l)=>l.length))*12+14), align:"c"})),
 ];
-const state={q:"", status:"active", filters:{}, sort:{key:"__default", dir:1}, freeze:true, showExtra:false};
+const state={q:"", statuses:new Set(["active"]), filters:{}, sort:{key:"__default", dir:1}, freeze:true, showExtra:false};
 const BLANK="(空白)";
 const cellVal=(r,k)=> r[k]===undefined||r[k]===null ? "" : String(r[k]);
 
-function rowsByStatus(){ return ROWS.filter((r)=> state.status==="all" || !r.retired); }
+function rowsByStatus(){ return ROWS.filter((r)=> state.statuses.has(r.status)); }
 function passes(r, exceptKey){
   if(state.q){
     const q=state.q.replace(/[\s　]/g,"");
@@ -695,7 +710,7 @@ function render(){
   // 本体
   rows.forEach((r)=>{
     const ed=state.editOrder;
-    h+=`<tr class="${r.retired?"retired":""}${ed&&state.lastMoved===r.engcd?" moved":""}"${ed?` draggable="true" data-code="${esc(r.engcd)}"`:""}>`;
+    h+=`<tr class="${r.retired?"retired":r.status==="seconded_in"?"secin":""}${ed&&state.lastMoved===r.engcd?" moved":""}"${ed?` draggable="true" data-code="${esc(r.engcd)}"`:""}>`;
     cols.forEach((c,i)=>{
       const v=cellVal(r,c.key), t=disp(c,v);
       let cls=(c.align==="c"?"":"l")+gs(i);
@@ -773,7 +788,21 @@ function openPop(key, rect){
 
 /* ---- ツールバー ---- */
 document.getElementById("q").oninput=(e)=>{ state.q=e.target.value.trim(); render(); };
-document.getElementById("statusSel").onchange=(e)=>{ state.status=e.target.value; render(); };
+// 状態の複数選択：在職者・受入出向者・退職者（1つも選ばないと誰も出ないので、最後の1つは外せない）
+function syncStatusSel(){
+  const sel=[...["active","seconded_in","retired"]].filter((k)=>state.statuses.has(k));
+  document.getElementById("statusSum").textContent= sel.length===3 ? "全員（在職・受入出向・退職）" : sel.map((k)=>STATUS_LABEL[k]).join("・");
+  document.querySelectorAll("#statusSel [data-st]").forEach((cb)=>{ cb.checked=state.statuses.has(cb.dataset.st); });
+  document.querySelectorAll("#statusSel [data-st-cnt]").forEach((el)=>{ el.textContent=ROWS.filter((r)=>r.status===el.dataset.stCnt).length+"名"; });
+}
+document.getElementById("statusSel").addEventListener("change",(e)=>{
+  const k=e.target.dataset.st; if(!k) return;
+  if(e.target.checked) state.statuses.add(k);
+  else if(state.statuses.size>1) state.statuses.delete(k);
+  syncStatusSel(); render();
+});
+// 外側をクリックしたら閉じる
+document.addEventListener("click",(e)=>{ const d=document.getElementById("statusSel"); if(d.open && !d.contains(e.target)) d.open=false; });
 document.getElementById("extraChk").onchange=(e)=>{
   state.showExtra=e.target.checked;
   // 非表示にした列の絞り込み・並べ替えは解除する
@@ -1414,7 +1443,7 @@ structEl.addEventListener("click", async (e)=>{
    ・据付期間内の従事が100%
    ・土木施工管理技士（1級）を持っている（今の資格）
    ・区分が「修理・修繕」「更新」の種別は除く（その工事の種別がすべて除く区分なら、その工事は数えない）
-   ・在職者のみ（退職者は含めない）
+   ・在職者のみ（受入出向者・退職者は含めない）
    推移は「新しい実績が付かない」とした場合：実績が年度の範囲から外れる、または◯歳になると数えない。
    ===================================================================== */
 let CAT_IDX=null;
@@ -1449,7 +1478,7 @@ const CAT_ROLES=["監理技術者","主任技術者","担当技術者"];
 const CAT_EXCL_KBN=["修理・修繕","更新"];
 function catCompute(){
   const c=S2.cat, fy0=curFY(), N=c.years;
-  const emp=new Map(EMPLOYEES.filter((e)=>e.STATUS!=="retired").map((e)=>[String(e.ENGCD),e]));
+  const emp=new Map(EMPLOYEES.filter((e)=>empStatus(e)==="active").map((e)=>[String(e.ENGCD),e])); // 在職者のみ（受入出向者・退職者は含めない）
   const has1=(engcd)=> (HELD_BY_ENGCD[engcd]||[]).some((l)=>qualCol("doboku1").match(N_(l.name)));
   // 分類 → 技術者 → 最新の実績（年度が一番新しいもの）
   const combos=new Map();
@@ -1505,7 +1534,7 @@ function renderCatHolders(){
     <div class="grp"><b>カテゴリ</b><select data-cat="catF"><option value="">すべて</option>${CAT_ORDER.map((x)=>`<option${c.catF===x?" selected":""}>${x}</option>`).join("")}</select></div>
     <div class="grp"><b>並び順</b><select data-cat="sort"><option value="cls"${c.sort==="cls"?" selected":""}>分類の順</option><option value="zero"${c.sort==="zero"?" selected":""}>0人になるのが早い順</option><option value="few"${c.sort==="few"?" selected":""}>今の人数が少ない順</option></select></div>
     <span class="spacer"></span><button class="btn primary" id="catXlsx">Excelで出力</button></div>
-    <p class="desc" style="margin-top:6px">据付期間内の従事100%（据付開始日〜完工日、未入力なら工期末を、従事期間がすべて覆っている）の実績だけを数えます。在職者のみ。資格は今持っているかで判定します。</p>`;
+    <p class="desc" style="margin-top:6px">据付期間内の従事100%（据付開始日〜完工日、未入力なら工期末を、従事期間がすべて覆っている）の実績だけを数えます。在職者のみ（受入出向者・退職者は含めない）。資格は今持っているかで判定します。</p>`;
   const {list, years}=catCompute();
   let L=list.filter((g)=>!c.catF || g.category===c.catF);
   const clsCmp=(a,b)=> CAT_ORDER.indexOf(a.category)-CAT_ORDER.indexOf(b.category) || a.type.localeCompare(b.type,"ja") || a.structure.localeCompare(b.structure,"ja");
@@ -1647,6 +1676,7 @@ function reconstruct(period, clsMap){
   EMPLOYEES.forEach((e)=>{
     const engcd=String(e.ENGCD), info=INFO_BY_ENGCD[engcd]||{};
     const nday=String(info.NDAY||"").replace(/[^\d]/g,"");
+    if(e.STATUS==="seconded_in") return; // 受入出向者（他社の社員）は数えない
     if(!/^\d{8}$/.test(nday)){ unknownHire++; return; }
     if(nday>d) return;
     if(e.STATUS==="retired"){
@@ -2486,7 +2516,7 @@ function cohortData(){
   for(let p=firstP; p<=lastP+1; p++){
     const s=periodStart(p), en=periodEnd(p), mem=new Map();
     const add=(engcd)=>{ if(!engcd || mem.has(engcd)) return; const info=INFO_BY_ENGCD[engcd]||{}; const nd=d8(info.NDAY);
-      if(!nd || nd<s || nd>en) return; const e=empBy.get(engcd)||{};
+      if(!nd || nd<s || nd>en) return; const e=empBy.get(engcd)||{}; if(e.STATUS==="seconded_in") return;
       const age=yearsBetween(d8(info.BDAY), nd), mon=+nd.slice(4,6);
       const type= age===null ? "不明" : (age<=24 && mon>=3 && mon<=5) ? (age<=19?"高卒":"大卒等") : "中途";
       mem.set(engcd,{engcd, name:e.ID_NAME||"", nday:nd, age, type}); };
@@ -3128,7 +3158,7 @@ async function start(force){
     const d=latest ? new Date(latest) : null, p=(n)=>String(n).padStart(2,"0");
     document.getElementById("metaText").textContent =
       (d ? `データ更新：${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}　` : "") +
-      `登録 ${ROWS.length}名（在職 ${ROWS.filter((r)=>!r.retired).length}名）`;
+      `登録 ${ROWS.length}名（在職 ${ROWS.filter((r)=>r.status==="active").length}名・受入出向 ${ROWS.filter((r)=>r.status==="seconded_in").length}名・退職 ${ROWS.filter((r)=>r.status==="retired").length}名）`; syncStatusSel();
     document.getElementById("unmatchedBtn").textContent=`列に無い資格（${UNMATCHED.length}）`;
     render();
   }catch(e){
